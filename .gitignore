@@ -1,0 +1,74 @@
+# Java 编译产生的文件
+*.class
+*.jar
+*.war
+*.ear
+*.logs
+
+# Maven 相关
+target/
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+dependency-reduced-pom.xml
+buildNumber.properties
+.mvn/timing.properties
+
+# Spring Boot 相关
+spring-boot-starter/
+*.orig
+*.bak
+
+# IDE 配置文件 - IntelliJ IDEA
+.idea/
+*.iws
+*.iml
+*.ipr
+out/
+!**/src/main/**/out/
+!**/src/test/**/out/
+
+# IDE 配置文件 - Eclipse
+.classpath
+.project
+.settings/
+bin/
+
+# IDE 配置文件 - VS Code
+.vscode/
+*.code-workspace
+.history/
+
+# 系统相关文件
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# 日志文件
+logs/
+*.log
+
+# 临时文件
+tmp/
+temp/
+
+# 环境配置文件（通常包含敏感信息）
+*.env
+*.properties
+*.yml
+!application.yml
+!application.properties
+!bootstrap.yml
+!bootstrap.properties
+
+# 数据库相关
+*.sql
+*.sqlite
+*.db
+
+# 加密密钥等敏感文件
+*.key
+*.pem
