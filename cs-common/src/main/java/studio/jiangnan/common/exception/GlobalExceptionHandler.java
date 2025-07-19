@@ -3,6 +3,7 @@ package studio.jiangnan.common.exception;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -16,13 +17,23 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /**
-     * 处理自定义的业务异常
+     * 业务异常处理器
+     * @param e ServiceException
+     * @return ResponseEntity<R>
      */
     @ExceptionHandler(ServiceException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST) // 默认返回400
-    public R<Void> handleServiceException(ServiceException e) {
-        log.error("业务异常: {}", e.getMessage());
-        return R.fail(e.getCode(), e.getMessage());
+    public ResponseEntity<R<Void>> handleServiceException(ServiceException e) {
+        // 从异常中获取我们之前设置的HTTP状态码，如果没有则默认为500
+        HttpStatus status = e.getCode() != null ? HttpStatus.resolve(e.getCode()) : HttpStatus.INTERNAL_SERVER_ERROR;
+        if (status == null) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+
+        // 创建统一的响应体 R
+        R<Void> body = R.fail(e.getCode(), e.getMessage());
+
+        // 使用 ResponseEntity 来封装响应体和HTTP状态码
+        return new ResponseEntity<>(body, status);
     }
 
     /**

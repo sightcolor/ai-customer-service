@@ -7,6 +7,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import studio.jiangnan.common.core.PageVO;
+import studio.jiangnan.common.exception.ServiceException;
 import studio.jiangnan.system.domain.ChatHistory;
 import studio.jiangnan.system.mapper.ChatHistoryMapper;
 import studio.jiangnan.system.service.IHistoryService;
@@ -64,5 +65,31 @@ public class HistoryServiceImpl implements IHistoryService {
             BeanUtils.copyProperties(history, vo);
             return vo;
         }).collect(Collectors.toList());
+    }
+
+    @Override
+    public void deleteHistoryMessage(Long userId, Long historyId) {
+        // 1. 根据 historyId 查询记录
+        ChatHistory chatHistory = chatHistoryMapper.selectById(historyId);
+
+        // 2. 检查记录是否存在
+        if (chatHistory == null) {
+            // 抛出业务异常，由全局异常处理器转换为 404 Not Found
+            throw new ServiceException("记录不存在", 404);
+        }
+
+        // 3. 权限校验：检查记录的拥有者是否是当前操作用户
+        if (!chatHistory.getUserId().equals(userId)) {
+            // 抛出业务异常，由全局异常处理器转换为 403 Forbidden
+            throw new ServiceException("无权删除不属于自己的记录", 403);
+        }
+
+        // 4. 执行删除操作
+        int deletedRows = chatHistoryMapper.deleteById(historyId);
+
+        // 检查删除是否真的成功
+        if (deletedRows == 0) {
+            throw new ServiceException("记录不存在或已被删除", 404);
+        }
     }
 }

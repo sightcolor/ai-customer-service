@@ -27,4 +27,12 @@ public interface IHistoryService {
      * @return 该会话下的消息列表
      */
     List<HistoryMessageVO> listMessagesBySessionId(Long userId, String sessionId);
+
+    /**
+     * 删除一条指定的问答记录
+     *
+     * @param userId    当前用户ID，用于权限校验
+     * @param historyId 要删除的记录ID
+     */
+    void deleteHistoryMessage(Long userId, Long historyId);
 }
