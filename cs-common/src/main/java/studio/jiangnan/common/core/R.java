@@ -22,6 +22,10 @@ public class R<T> implements Serializable {
         return new R<>(200, "操作成功", null);
     }
 
+    public static <T> R<T> success(String message) {
+        return new R<>(200, message, null);
+    }
+
     public static <T> R<T> success(T data) {
         return new R<>(200, "操作成功", data);
     }
