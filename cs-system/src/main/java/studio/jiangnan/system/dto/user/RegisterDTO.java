@@ -1,4 +1,4 @@
-package studio.jiangnan.system.dto;
+package studio.jiangnan.system.dto.user;
 
 import lombok.Data;
 

@@ -1,4 +1,4 @@
-package studio.jiangnan.system.vo;
+package studio.jiangnan.system.vo.user;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;

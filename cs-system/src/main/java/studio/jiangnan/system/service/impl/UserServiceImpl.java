@@ -16,13 +16,13 @@ import studio.jiangnan.common.context.UserContext;
 import studio.jiangnan.common.exception.ServiceException;
 import studio.jiangnan.common.utils.JwtUtils;
 import studio.jiangnan.system.domain.User;
-import studio.jiangnan.system.dto.ChangePasswordDTO;
-import studio.jiangnan.system.dto.LoginDTO;
-import studio.jiangnan.system.dto.RegisterDTO;
+import studio.jiangnan.system.dto.user.ChangePasswordDTO;
+import studio.jiangnan.system.dto.user.LoginDTO;
+import studio.jiangnan.system.dto.user.RegisterDTO;
 import studio.jiangnan.system.mapper.UserMapper;
 import studio.jiangnan.system.service.IUserService;
-import studio.jiangnan.system.vo.TokenVO;
-import studio.jiangnan.system.vo.UserInfoVO;
+import studio.jiangnan.system.vo.user.TokenVO;
+import studio.jiangnan.system.vo.user.UserInfoVO;
 
 import java.time.LocalDateTime;
 import java.util.stream.Collectors;
@@ -172,5 +172,20 @@ public class UserServiceImpl implements IUserService {
         }
 
         log.info("用户 '{}' 成功修改了密码。", currentUser.getUsername());
+    }
+
+    @Override
+    public Long getCurrentUserId() {
+        UserDetails userDetails = UserContext.getCurrentUserDetails();
+        if (userDetails == null) {
+            throw new ServiceException("未认证用户", 401);
+        }
+
+        if (userDetails instanceof User) {
+            return ((User) userDetails).getId();
+        } else {
+            // 如果不是预期的User类型，抛出异常
+            throw new ServiceException("用户类型不匹配", 500);
+        }
     }
 }
