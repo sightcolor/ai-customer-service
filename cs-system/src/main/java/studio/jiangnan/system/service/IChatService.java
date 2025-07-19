@@ -5,7 +5,6 @@ import studio.jiangnan.system.dto.ChatRequestDTO;
 
 /**
  * 聊天业务接口
- *
  */
 public interface IChatService {
 

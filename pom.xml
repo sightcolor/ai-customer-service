@@ -34,10 +34,25 @@
         <jjwt.version>0.9.1</jjwt.version>
         <!-- 明确定义 spring-boot 的版本 -->
         <spring-boot.version>2.7.18</spring-boot.version>
+        <!-- 明确Jackson相关依赖版本（与Spring Boot 2.7.18兼容） -->
+        <jackson.version>2.13.5</jackson.version>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+
+            <!-- Jackson JSR310模块（支持LocalDateTime） -->
+            <dependency>
+                <groupId>com.fasterxml.jackson.datatype</groupId>
+                <artifactId>jackson-datatype-jsr310</artifactId>
+                <version>${jackson.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.fasterxml.jackson.datatype</groupId>
+                <artifactId>jackson-datatype-joda</artifactId>
+                <version>2.12.5</version>
+            </dependency>
             <!-- 导入Spring Boot的BOM，并直接使用我们定义的属性 -->
             <dependency>
                 <groupId>org.springframework.boot</groupId>
