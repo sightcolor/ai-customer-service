@@ -1,18 +1,13 @@
 spring:
   datasource:
-
-    datasource:
-      hikari:
-        maximum-pool-size: 5
-        connection-timeout: 30000
-        idle-timeout: 600000
     url: jdbc:mysql://localhost:3306/ai_customer_service_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
-
     username: root
-
     password: zhangzhe
-
     driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
 
 jwt:
   expiration: 86400
@@ -23,3 +18,10 @@ logging:
   level:
     studio.jiangnan: debug
     org.springframework: warn
+
+ollama:
+  api:
+    url: http://localhost:11434
+
+llm:
+  max-history-messages: 5
