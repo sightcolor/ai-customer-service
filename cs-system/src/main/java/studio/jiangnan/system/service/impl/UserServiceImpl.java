@@ -8,9 +8,11 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import studio.jiangnan.common.context.UserContext;
 import studio.jiangnan.common.exception.ServiceException;
 import studio.jiangnan.common.utils.JwtUtils;
 import studio.jiangnan.system.domain.User;
@@ -19,6 +21,9 @@ import studio.jiangnan.system.dto.RegisterDTO;
 import studio.jiangnan.system.mapper.UserMapper;
 import studio.jiangnan.system.service.IUserService;
 import studio.jiangnan.system.vo.TokenVO;
+import studio.jiangnan.system.vo.UserInfoVO;
+
+import java.util.stream.Collectors;
 
 @Service
 public class UserServiceImpl implements IUserService {
@@ -89,5 +94,32 @@ public class UserServiceImpl implements IUserService {
 
         // 4. 将Token封装到TokenVO中并返回
         return new TokenVO(token, "Bearer ");
+    }
+
+    @Override
+    public UserInfoVO getUserInfo() {
+        // 从UserContext获取当前用户的UserDetails
+        UserDetails userDetails = UserContext.getCurrentUserDetails();
+        if (userDetails == null) {
+            throw new ServiceException("未认证用户", 401);
+        }
+
+        // 进行类型安全检查和转换
+        if (userDetails instanceof User) {
+            User currentUser = (User) userDetails;
+
+            // 构建UserInfoVO
+            UserInfoVO vo = new UserInfoVO();
+            vo.setUserId(currentUser.getId());
+            vo.setUsername(currentUser.getUsername());
+            vo.setRoles(currentUser.getAuthorities().stream()
+                    .map(GrantedAuthority::getAuthority)
+                    .collect(Collectors.toList()));
+
+            return vo;
+        } else {
+            // 如果不是预期的User类型，抛出异常
+            throw new ServiceException("用户类型不匹配", 500);
+        }
     }
 }
