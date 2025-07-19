@@ -1,16 +1,16 @@
 package studio.jiangnan.system.controller;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import studio.jiangnan.common.context.UserContext;
 import studio.jiangnan.common.core.PageVO;
 import studio.jiangnan.common.core.R;
 import studio.jiangnan.system.service.IHistoryService;
 import studio.jiangnan.system.service.IUserService;
+import studio.jiangnan.system.vo.HistoryMessageVO;
 import studio.jiangnan.system.vo.history.HistorySessionVO;
+
+import java.util.List;
 
 /**
  * 历史记录与反馈模块
@@ -49,5 +49,22 @@ public class HistoryController {
 
         // 返回统一的成功响应
         return R.success(pageVO);
+    }
+    /**
+     * 4.2 查询指定会话的完整记录
+     *
+     * @param sessionId 从路径中获取的会话ID
+     * @return 该会话下的所有问答记录
+     */
+    @GetMapping("sessions/{sessionId}") // 路径为 /{sessionId}，即 GET /history/sessions/{sessionId}
+    public R<List<HistoryMessageVO>> getMessages(@PathVariable String sessionId) {
+        // 从上下文中获取当前用户ID
+        Long userId = userService.getCurrentUserId();
+
+        // 调用Service层获取业务数据
+        List<HistoryMessageVO> messages = historyService.listMessagesBySessionId(userId, sessionId);
+
+        // 返回统一的成功响应，data部分是一个数组
+        return R.success(messages);
     }
 }
