@@ -35,4 +35,12 @@ public interface IHistoryService {
      * @param historyId 要删除的记录ID
      */
     void deleteHistoryMessage(Long userId, Long historyId);
+
+    /**
+     * 删除一个完整对话会话的所有记录
+     *
+     * @param userId    当前用户ID
+     * @param sessionId 要删除的会话ID
+     */
+    void deleteSession(Long userId, String sessionId);
 }

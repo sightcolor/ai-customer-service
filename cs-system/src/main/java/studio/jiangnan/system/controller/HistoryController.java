@@ -89,4 +89,22 @@ public class HistoryController {
         // 我们返回一个 HTTP 204 No Content 响应，表示成功处理但无内容返回
         return new ResponseEntity<>(HttpStatus.NO_CONTENT);
     }
+
+    /**
+     * 4.4 删除整个会话
+     *
+     * @param sessionId 要删除的会话ID
+     * @return 成功时返回 204 No Content
+     */
+    @DeleteMapping("/sessions/{sessionId}")
+    public ResponseEntity<Void> deleteSession(@PathVariable String sessionId) {
+        // 从服务层中获取当前用户ID
+        Long userId = userService.getCurrentUserId();
+
+        // 调用Service层执行删除
+        historyService.deleteSession(userId, sessionId);
+
+        // 无论会话之前是否存在，操作完成后都返回 204
+        return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+    }
 }

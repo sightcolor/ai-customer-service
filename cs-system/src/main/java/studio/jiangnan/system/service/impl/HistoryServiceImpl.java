@@ -1,6 +1,7 @@
 package studio.jiangnan.system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.beans.BeanUtils;
@@ -91,5 +92,32 @@ public class HistoryServiceImpl implements IHistoryService {
         if (deletedRows == 0) {
             throw new ServiceException("记录不存在或已被删除", 404);
         }
+    }
+
+    @Override
+    public void deleteSession(Long userId, String sessionId) {
+        // 1. 权限与存在性校验：检查该用户在该会话下是否存在任何记录
+        // 这里使用 QueryWrapper 来构造一个只查询 count 的高效SQL
+        QueryWrapper<ChatHistory> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("user_id", userId)
+                .eq("session_id", sessionId);
+
+        Long count = chatHistoryMapper.selectCount(queryWrapper);
+
+        // 如果count为0，说明这个会话要么不存在，要么不属于该用户。
+        // 两种情况都无需继续操作。直接返回即可，因为客户端的目标（该会话消失）已经达成。
+        if (count == 0) {
+            // 对于 DELETE 操作，如果目标资源已经不存在，返回成功是符合幂等性原则的。
+            // 因此这里我们不抛出404异常，而是直接静默成功。
+            return;
+        }
+
+        // 2. 执行删除操作
+        // 构建删除条件，再次确认 user_id 和 session_id，增加一层保险
+        LambdaQueryWrapper<ChatHistory> deleteWrapper = new LambdaQueryWrapper<>();
+        deleteWrapper.eq(ChatHistory::getUserId, userId)
+                .eq(ChatHistory::getSessionId, sessionId);
+
+        chatHistoryMapper.delete(deleteWrapper);
     }
 }
