@@ -15,177 +15,240 @@ import studio.jiangnan.system.client.OllamaClient;
 import studio.jiangnan.system.client.PromptEngine;
 import studio.jiangnan.system.domain.ChatHistory;
 import studio.jiangnan.system.dto.ChatRequestDTO;
+import studio.jiangnan.system.manager.SseSessionManager;
 import studio.jiangnan.system.mapper.ChatHistoryMapper;
 import studio.jiangnan.system.service.IChatService;
 import studio.jiangnan.system.vo.ChatResponseChunkVO;
 
+import javax.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 聊天核心业务实现
- * 编排整个问答流程，处理流式数据推送。
+ * 聊天核心业务实现 (修复并发异常后)
+ * 编排整个问答流程，处理真正的异步流式数据推送，并健壮地处理中断。
  */
 @Service
 public class ChatServiceImpl implements IChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatServiceImpl.class);
 
-    @Autowired
-    private OllamaClient ollamaClient;
+    private final ExecutorService llmExecutor = Executors.newCachedThreadPool(
+            r -> new Thread(r, "llm-stream-pool-" + r.hashCode()));
 
-    @Autowired
-    private PromptEngine promptEngine;
+    private final OllamaClient ollamaClient;
+    private final PromptEngine promptEngine;
+    private final ChatHistoryMapper chatHistoryMapper;
+    private final ObjectMapper objectMapper;
+    private final SseSessionManager sseSessionManager;
 
-    @Autowired
-    private ChatHistoryMapper chatHistoryMapper;
-
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    @Value("${llm.model:deepseek-coder:1.3b}") // 配置LLM模型名称
+    @Value("${llm.model:deepseek-coder:1.3b}")
     private String llmModel;
 
-    @Value("${llm.max-history-messages:5}") // 注入maxHistoryMessages
+    @Value("${llm.max-history-messages:5}")
     private int maxHistoryMessages;
 
+    @Autowired
+    public ChatServiceImpl(OllamaClient ollamaClient, PromptEngine promptEngine, ChatHistoryMapper chatHistoryMapper, ObjectMapper objectMapper, SseSessionManager sseSessionManager) {
+        this.ollamaClient = ollamaClient;
+        this.promptEngine = promptEngine;
+        this.chatHistoryMapper = chatHistoryMapper;
+        this.objectMapper = objectMapper;
+        this.sseSessionManager = sseSessionManager;
+    }
+
     @Override
-    public void streamCompletion(ChatRequestDTO chatRequestDTO, Long userId, SseEmitter sseEmitter) {
+    public SseEmitter startStreamingChat(ChatRequestDTO chatRequestDTO, Long userId) {
+        final SseEmitter emitter = new SseEmitter(300_000L);
+
         String sessionId = chatRequestDTO.getSessionId();
         if (sessionId == null || sessionId.trim().isEmpty()) {
-            sessionId = UUID.randomUUID().toString(); // 如果没有提供，生成新的sessionId
+            sessionId = UUID.randomUUID().toString();
             log.info("用户 {} 发起新会话，生成sessionId: {}", userId, sessionId);
-        } else {
-            log.info("用户 {} 正在继续会话: {}", userId, sessionId);
         }
 
-        // 1. 预先保存一个聊天历史记录的占位符，获取historyId
+        final String finalSessionId = sessionId;
+        final AtomicBoolean stopFlag = new AtomicBoolean(false);
+
+        sseSessionManager.add(finalSessionId, emitter);
+
+        Runnable cleanup = () -> {
+            log.info("Cleaning up SSE session: {}", finalSessionId);
+            stopFlag.set(true);
+            sseSessionManager.remove(finalSessionId);
+        };
+        emitter.onCompletion(cleanup);
+        emitter.onTimeout(cleanup);
+        emitter.onError((e) -> {
+            log.error("SSE session error for {}: {}", finalSessionId, e.getMessage());
+            cleanup.run();
+        });
+
+        llmExecutor.execute(() -> {
+            try {
+                processChatStream(chatRequestDTO, userId, emitter, finalSessionId, stopFlag);
+            } catch (Exception e) {
+                // 在发送错误前，检查emitter是否已经被外部（如/stop接口）关闭
+                if (!isEmitterCompleted(emitter)) {
+                    log.error("Error during chat stream processing for session {}", finalSessionId, e);
+                    try {
+                        String errorMessage = e instanceof ServiceException ? e.getMessage() : "处理请求时发生内部错误";
+                        emitter.send(SseEmitter.event().name("error").data(objectMapper.writeValueAsString(new ChatResponseChunkVO("ERROR", errorMessage, finalSessionId, null))));
+                    } catch (IOException ioException) {
+                        // 此处异常基本可以忽略，因为很可能是因为emitter已关闭
+                    } finally {
+                        emitter.completeWithError(e);
+                    }
+                } else {
+                    log.warn("Stream for session {} was already completed, could not send error: {}", finalSessionId, e.getMessage());
+                }
+            }
+        });
+
+        return emitter;
+    }
+
+    private void processChatStream(ChatRequestDTO chatRequestDTO, Long userId, SseEmitter emitter, String sessionId, AtomicBoolean stopFlag) {
         ChatHistory placeholderHistory = new ChatHistory();
         placeholderHistory.setUserId(userId);
         placeholderHistory.setSessionId(sessionId);
         placeholderHistory.setPrompt(chatRequestDTO.getPrompt());
-        placeholderHistory.setResponse("PENDING"); // 初始响应为占位符
+        placeholderHistory.setResponse("PENDING");
         placeholderHistory.setCreateTime(LocalDateTime.now());
         placeholderHistory.setUpdateTime(LocalDateTime.now());
         chatHistoryMapper.insert(placeholderHistory);
-        Long historyId = placeholderHistory.getId(); // 获取自增的ID
+        Long historyId = placeholderHistory.getId();
 
-        StringBuilder fullResponse = new StringBuilder(); // 用于累积完整响应，稍后保存
+        StringBuilder fullResponse = new StringBuilder();
 
         try {
-            // 2. 获取历史消息（用于构建多轮对话上下文）
             List<ChatHistory> histories = chatHistoryMapper.selectList(new LambdaQueryWrapper<ChatHistory>()
                     .eq(ChatHistory::getUserId, userId)
                     .eq(ChatHistory::getSessionId, sessionId)
-                    .ne(ChatHistory::getResponse, "PENDING") // 排除当前或未完成的占位符
-                    .orderByDesc(ChatHistory::getCreateTime) // 按时间倒序
-                    .last("LIMIT " + maxHistoryMessages)); // 使用maxHistoryMessages作为LIMIT参数
+                    .ne(ChatHistory::getId, historyId)
+                    .ne(ChatHistory::getResponse, "PENDING")
+                    .orderByDesc(ChatHistory::getCreateTime)
+                    .last("LIMIT " + maxHistoryMessages));
 
-            // 3. 构建Ollama请求的messages
             List<OllamaChatRequest.Message> messages = promptEngine.buildChatMessages(histories, chatRequestDTO.getPrompt());
-
-            // 4. 构建Ollama请求体
             OllamaChatRequest ollamaRequest = OllamaChatRequest.builder()
                     .model(llmModel)
                     .messages(messages)
                     .stream(true)
                     .build();
 
-            // 5. 调用Ollama客户端发起流式请求
-            List<String> streamLines = ollamaClient.streamChat(ollamaRequest);
+            ollamaClient.streamChat(ollamaRequest, (jsonLine) -> {
+                if (stopFlag.get()) return; // 提前退出，减少不必要的操作
+                try {
+                    com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(jsonLine);
+                    String content = "";
+                    if (node.has("message") && node.get("message").has("content")) {
+                        content = node.get("message").get("content").asText();
+                    } else if (node.has("response")) {
+                        content = node.get("response").asText();
+                    }
 
-            // 6. 逐块处理Ollama的流式响应，并通过SSE推送给前端
-            for (String jsonLine : streamLines) {
-                // log.debug("Received raw Ollama line: {}", jsonLine);
-                if (jsonLine == null || jsonLine.trim().isEmpty()) {
-                    continue;
-                }
+                    if (content != null && !content.isEmpty()) {
+                        fullResponse.append(content);
+                        ChatResponseChunkVO chunk = new ChatResponseChunkVO("CHUNK", content, sessionId, historyId);
+                        emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(chunk)));
+                    }
 
-                com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(jsonLine);
-                 // log.debug("Parsed Ollama JSON node: {}", node.toString());
-                String content = "";
-                boolean done = false;
+                    if (node.has("done") && node.get("done").asBoolean()) {
+                        stopFlag.set(true);
+                    }
+                } catch (IOException e) {
+                    stopFlag.set(true);
+                    throw new RuntimeException("SSE send error", e);
+                }
+            }, stopFlag);
 
-                // Ollama 响应解析逻辑
-                // 尝试从 "message" -> "content" 中获取
-                if (node.has("message") && node.get("message").has("content")) {
-                    content = node.get("message").get("content").asText();
-                }
-                // 兼容直接的 "response" 字段，可能存在于旧版或不同类型的流
-                else if (node.has("response")) {
-                    content = node.get("response").asText();
-                }
-
-                // 获取 "done" 标志
-                if (node.has("done")) {
-                    done = node.get("done").asBoolean();
-                }
-
-                if (content != null && !content.isEmpty()) {
-                    fullResponse.append(content); // 累积完整响应
-                    ChatResponseChunkVO chunk = new ChatResponseChunkVO("CHUNK", content, sessionId, historyId);
-                    sseEmitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(chunk)));
-                }
-
-                if (done) {
-                    break; // 结束流
-                }
+            // 只有在流是自然结束（而不是被外部中断）时，才发送DONE信号
+            if (!stopFlag.get() && !isEmitterCompleted(emitter)) {
+                ChatResponseChunkVO doneChunk = new ChatResponseChunkVO("DONE", null, sessionId, historyId);
+                emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(doneChunk)));
             }
 
-            // 7. 发送DONE消息，通知前端流结束
-            ChatResponseChunkVO doneChunk = new ChatResponseChunkVO("DONE", null, sessionId, historyId);
-            sseEmitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(doneChunk)));
-
-        } catch (ServiceException e) {
-            // 捕获LLM服务相关的业务异常，直接发送错误到前端并关闭连接
-            log.error("LLM服务异常: {}", e.getMessage(), e);
-            try {
-                // 发送ERROR类型的chunk给前端
-                sseEmitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(new ChatResponseChunkVO("ERROR", e.getMessage(), sessionId, historyId))));
-            } catch (IOException ioException) {
-                log.error("发送SSE错误消息失败: {}", ioException.getMessage());
-            } finally {
-                // 确保SSE连接最终关闭，无论成功或失败
-                sseEmitter.completeWithError(e);
-            }
-            return;
-        } catch (IOException e) {
-            log.error("SSE发送或JSON处理失败: {}", e.getMessage(), e);
-            sseEmitter.completeWithError(e);
-            return;
         } catch (Exception e) {
-            log.error("聊天流处理发生未知错误: {}", e.getMessage(), e);
-            sseEmitter.completeWithError(e);
-            return;
+            throw new RuntimeException(e);
         } finally {
-            // 确保SSE连接最终关闭
-            sseEmitter.complete();
-        }
+            // 在 finally 块中，只有当 emitter 尚未被其他线程完成时，才调用 complete()
+            if (!isEmitterCompleted(emitter)) {
+                emitter.complete();
+            }
+            log.info("Background task for session {} finished.", sessionId);
 
-        // 8. 异步保存完整聊天记录（更新占位符）
-        updateChatHistoryAsync(historyId, fullResponse.toString());
+            if (fullResponse.length() > 0) {
+                updateChatHistoryAsync(historyId, fullResponse.toString());
+            } else {
+                updateChatHistoryAsync(historyId, "CANCELED OR NO RESPONSE");
+            }
+        }
     }
 
     /**
-     * 异步更新聊天历史记录
-     * @param historyId   历史记录ID
-     * @param fullResponse 完整的模型响应
+     * 【新增辅助方法】
+     * 检查 SseEmitter 是否已完成。这是一个安全检查，用于避免在已完成的 Emitter 上执行操作。
      */
-    @Async // 需要在启动类或配置类上开启 @EnableAsync
+    private boolean isEmitterCompleted(SseEmitter emitter) {
+        try {
+            // 尝试发送一个不会实际发送数据给客户端的空comment事件，来探测连接状态
+            // 如果emitter已关闭，这个操作会抛出异常
+            emitter.send(SseEmitter.event().comment("health-check"));
+            return false;
+        } catch (Exception e) {
+            log.debug("Emitter already completed or broken: {}", e.getMessage());
+            return true;
+        }
+    }
+
+    @Override
+    public void stopStream(String sessionId) {
+        SseEmitter emitter = sseSessionManager.get(sessionId);
+        if (emitter == null) {
+            throw new ServiceException("指定的会话不存在或已结束", 404);
+        }
+        emitter.complete();
+        log.info("Stop signal sent to session: {}. Emitter completed.", sessionId);
+    }
+
+    @Async("taskExecutor")
     public void updateChatHistoryAsync(Long historyId, String fullResponse) {
         try {
-            ChatHistory chatHistory = chatHistoryMapper.selectById(historyId);
-            if (chatHistory != null) {
-                chatHistory.setResponse(fullResponse);
-                chatHistory.setUpdateTime(LocalDateTime.now());
-                chatHistoryMapper.updateById(chatHistory);
+            log.info("Attempting to update history ID {} with response.", historyId);
+            ChatHistory chatHistory = new ChatHistory();
+            chatHistory.setId(historyId);
+            chatHistory.setResponse(fullResponse);
+            chatHistory.setUpdateTime(LocalDateTime.now());
+            int updatedRows = chatHistoryMapper.updateById(chatHistory);
+            if (updatedRows > 0) {
                 log.info("聊天历史记录 {} 更新完成。", historyId);
+            } else {
+                log.warn("更新聊天历史记录 {} 失败，记录可能已被删除。", historyId);
             }
         } catch (Exception e) {
             log.error("异步更新聊天历史记录 {} 失败: {}", historyId, e.getMessage(), e);
-            // 考虑重试机制或发送失败通知
+        }
+    }
+
+    @PreDestroy
+    public void shutdownExecutor() {
+        log.info("Shutting down LLM executor service...");
+        llmExecutor.shutdown();
+        try {
+            if (!llmExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                log.warn("LLM executor did not terminate in 5 seconds, forcing shutdown.");
+                llmExecutor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            llmExecutor.shutdownNow();
+            Thread.currentThread().interrupt();
         }
     }
 }
