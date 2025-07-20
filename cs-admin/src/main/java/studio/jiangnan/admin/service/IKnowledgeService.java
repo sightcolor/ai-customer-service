@@ -67,4 +67,10 @@ public interface IKnowledgeService {
      * @return 更新成功后，返回包含完整信息（如ID）的KnowledgeBase对象
      */
     KnowledgeBase updateKnowledge(Long id, KnowledgeUpdateDTO updateDTO);
+
+    /**
+     * 根据ID删除一个知识条目
+     * @param id 需要删除的知识条目的ID
+     */
+    void deleteKnowledge(Long id);
 }

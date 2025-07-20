@@ -251,4 +251,24 @@ public class KnowledgeServiceImpl implements IKnowledgeService {
         // 7. 返回更新后的完整实体
         return existingKnowledge;
     }
+
+    /**
+     * 实现删除知识条目的逻辑
+     */
+    @Override
+    @Transactional
+    public void deleteKnowledge(Long id) {
+        // 1. 在删除前，先检查该条目是否存在
+        int count = knowledgeMapper.deleteById(id);
+
+        // 2. 如果deleteById返回的受影响行数为0，说明该ID不存在
+        if (count == 0) {
+            throw new ServiceException("指定的知识条目不存在，无法删除", 404);
+        }
+
+        log.info("删除知识条目成功，ID: {}", id);
+
+        // 3. 删除数据后，必须触发内存缓存的热加载，以同步状态
+        this.reloadKnowledgeBase();
+    }
 }

@@ -112,4 +112,19 @@ public class AdminKnowledgeController {
 
         return ResponseEntity.ok(R.success("更新成功", updatedKnowledge));
     }
+
+    /**
+     * 删除知识条目接口
+     */
+    @Operation(summary = "删除知识条目", description = "根据ID永久删除一条知识记录。")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @DeleteMapping("/{id}") // 使用DELETE方法
+    public ResponseEntity<Void> deleteKnowledge(@PathVariable Long id) {
+
+        knowledgeService.deleteKnowledge(id);
+
+        // 对于删除成功的操作，返回 HTTP 204 No Content
+        // 这表示服务器成功处理了请求，但没有内容需要返回
+        return ResponseEntity.noContent().build();
+    }
 }
