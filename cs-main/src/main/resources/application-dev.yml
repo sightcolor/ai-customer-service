@@ -8,6 +8,16 @@ spring:
       maximum-pool-size: 5
       connection-timeout: 30000
       idle-timeout: 600000
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      password:
+      database: 0
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
 
 jwt:
   expiration: 86400

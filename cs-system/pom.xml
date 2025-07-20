@@ -56,6 +56,18 @@
             <groupId>studio.jiangnan</groupId>
             <artifactId>cs-admin</artifactId>
         </dependency>
+
+        <!-- Spring Boot Data Redis 依赖 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
+        <!-- Apache Commons Pool2，用于管理Redis连接池 -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-pool2</artifactId>
+        </dependency>
     </dependencies>
 
 </project>
