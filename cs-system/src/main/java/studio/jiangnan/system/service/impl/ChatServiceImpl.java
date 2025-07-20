@@ -18,12 +18,14 @@ import studio.jiangnan.system.dto.ChatRequestDTO;
 import studio.jiangnan.system.manager.SseSessionManager;
 import studio.jiangnan.system.mapper.ChatHistoryMapper;
 import studio.jiangnan.system.service.IChatService;
+import studio.jiangnan.system.service.IKnowledgeService;
 import studio.jiangnan.system.vo.ChatResponseChunkVO;
 
 import javax.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional; // 【新增】引入Optional
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -31,13 +33,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 聊天核心业务实现 (修复并发异常后)
- * 编排整个问答流程，处理真正的异步流式数据推送，并健壮地处理中断。
+ * 聊天核心业务实现
+ * 编排整个问答流程，处理真正的异步流式数据推送。
  */
 @Service
 public class ChatServiceImpl implements IChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatServiceImpl.class);
+
+    // 注入知识库服务接口
+    private final IKnowledgeService knowledgeService;
 
     private final ExecutorService llmExecutor = Executors.newCachedThreadPool(
             r -> new Thread(r, "llm-stream-pool-" + r.hashCode()));
@@ -48,19 +53,25 @@ public class ChatServiceImpl implements IChatService {
     private final ObjectMapper objectMapper;
     private final SseSessionManager sseSessionManager;
 
-    @Value("${llm.model:deepseek-coder:1.3b}")
+    @Value("${llm.model}")
     private String llmModel;
 
-    @Value("${llm.max-history-messages:5}")
+    @Value("${llm.max-history-messages}")
     private int maxHistoryMessages;
 
     @Autowired
-    public ChatServiceImpl(OllamaClient ollamaClient, PromptEngine promptEngine, ChatHistoryMapper chatHistoryMapper, ObjectMapper objectMapper, SseSessionManager sseSessionManager) {
+    public ChatServiceImpl(OllamaClient ollamaClient,
+                           PromptEngine promptEngine,
+                           ChatHistoryMapper chatHistoryMapper,
+                           ObjectMapper objectMapper,
+                           SseSessionManager sseSessionManager,
+                           IKnowledgeService knowledgeService) { // 注入接口而非实现类
         this.ollamaClient = ollamaClient;
         this.promptEngine = promptEngine;
         this.chatHistoryMapper = chatHistoryMapper;
         this.objectMapper = objectMapper;
         this.sseSessionManager = sseSessionManager;
+        this.knowledgeService = knowledgeService;
     }
 
     @Override
@@ -94,14 +105,12 @@ public class ChatServiceImpl implements IChatService {
             try {
                 processChatStream(chatRequestDTO, userId, emitter, finalSessionId, stopFlag);
             } catch (Exception e) {
-                // 在发送错误前，检查emitter是否已经被外部（如/stop接口）关闭
                 if (!isEmitterCompleted(emitter)) {
                     log.error("Error during chat stream processing for session {}", finalSessionId, e);
                     try {
                         String errorMessage = e instanceof ServiceException ? e.getMessage() : "处理请求时发生内部错误";
                         emitter.send(SseEmitter.event().name("error").data(objectMapper.writeValueAsString(new ChatResponseChunkVO("ERROR", errorMessage, finalSessionId, null))));
                     } catch (IOException ioException) {
-                        // 此处异常基本可以忽略，因为很可能是因为emitter已关闭
                     } finally {
                         emitter.completeWithError(e);
                     }
@@ -136,15 +145,31 @@ public class ChatServiceImpl implements IChatService {
                     .orderByDesc(ChatHistory::getCreateTime)
                     .last("LIMIT " + maxHistoryMessages));
 
-            List<OllamaChatRequest.Message> messages = promptEngine.buildChatMessages(histories, chatRequestDTO.getPrompt());
+            final String userQuestion = chatRequestDTO.getPrompt();
+            final List<OllamaChatRequest.Message> messages;
+
+            // 1. 检索知识库
+            Optional<String> knowledgeContextOpt = knowledgeService.search(userQuestion);
+
+            // 2. 根据检索结果，选择不同的Prompt构建策略
+            if (knowledgeContextOpt.isPresent()) {
+                // 如果命中知识库，使用增强型Prompt
+                log.info("Session {}: 知识库命中！将使用增强型Prompt。", sessionId);
+                messages = promptEngine.buildChatMessagesWithKnowledge(histories, knowledgeContextOpt.get(), userQuestion);
+            } else {
+                // 如果未命中，沿用旧的标准对话逻辑
+                log.info("Session {}: 知识库未命中。使用标准对话模式。", sessionId);
+                messages = promptEngine.buildChatMessages(histories, userQuestion);
+            }
+
             OllamaChatRequest ollamaRequest = OllamaChatRequest.builder()
                     .model(llmModel)
-                    .messages(messages)
+                    .messages(messages) // <-- 使用构建好的messages
                     .stream(true)
                     .build();
 
             ollamaClient.streamChat(ollamaRequest, (jsonLine) -> {
-                if (stopFlag.get()) return; // 提前退出，减少不必要的操作
+                if (stopFlag.get()) return;
                 try {
                     com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(jsonLine);
                     String content = "";
@@ -169,7 +194,6 @@ public class ChatServiceImpl implements IChatService {
                 }
             }, stopFlag);
 
-            // 只有在流是自然结束（而不是被外部中断）时，才发送DONE信号
             if (!stopFlag.get() && !isEmitterCompleted(emitter)) {
                 ChatResponseChunkVO doneChunk = new ChatResponseChunkVO("DONE", null, sessionId, historyId);
                 emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(doneChunk)));
@@ -178,7 +202,6 @@ public class ChatServiceImpl implements IChatService {
         } catch (Exception e) {
             throw new RuntimeException(e);
         } finally {
-            // 在 finally 块中，只有当 emitter 尚未被其他线程完成时，才调用 complete()
             if (!isEmitterCompleted(emitter)) {
                 emitter.complete();
             }
@@ -192,14 +215,8 @@ public class ChatServiceImpl implements IChatService {
         }
     }
 
-    /**
-     * 【新增辅助方法】
-     * 检查 SseEmitter 是否已完成。这是一个安全检查，用于避免在已完成的 Emitter 上执行操作。
-     */
     private boolean isEmitterCompleted(SseEmitter emitter) {
         try {
-            // 尝试发送一个不会实际发送数据给客户端的空comment事件，来探测连接状态
-            // 如果emitter已关闭，这个操作会抛出异常
             emitter.send(SseEmitter.event().comment("health-check"));
             return false;
         } catch (Exception e) {

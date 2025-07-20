@@ -24,4 +24,5 @@ ollama:
     url: http://localhost:11434
 
 llm:
+  model: qwen:1.8b-chat
   max-history-messages: 5
