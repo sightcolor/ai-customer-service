@@ -9,6 +9,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -16,15 +17,16 @@ import studio.jiangnan.common.context.UserContext;
 import studio.jiangnan.common.exception.ServiceException;
 import studio.jiangnan.common.utils.JwtUtils;
 import studio.jiangnan.system.domain.User;
-import studio.jiangnan.system.dto.ChangePasswordDTO;
-import studio.jiangnan.system.dto.LoginDTO;
-import studio.jiangnan.system.dto.RegisterDTO;
+import studio.jiangnan.system.dto.user.ChangePasswordDTO;
+import studio.jiangnan.system.dto.user.LoginDTO;
+import studio.jiangnan.system.dto.user.RegisterDTO;
 import studio.jiangnan.system.mapper.UserMapper;
 import studio.jiangnan.system.service.IUserService;
-import studio.jiangnan.system.vo.TokenVO;
-import studio.jiangnan.system.vo.UserInfoVO;
+import studio.jiangnan.system.vo.user.TokenVO;
+import studio.jiangnan.system.vo.user.UserInfoVO;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.stream.Collectors;
 
 @Service
@@ -67,35 +69,39 @@ public class UserServiceImpl implements IUserService {
         userMapper.insert(user);
     }
 
-    @Override
+
+    /**
+     * [核心修改]
+     * 用户登录逻辑，现在接收 LoginDTO 对象，并返回 TokenVO。
+     * @param loginDTO 包含用户名和密码的数据传输对象
+     * @return 包含JWT的视图对象
+     */
+    @Override // 添加 @Override 注解，确保正确实现了接口方法
     public TokenVO login(LoginDTO loginDTO) {
-        // 1. 调用Spring Security的AuthenticationManager进行认证
-        // 这个过程会自动调用实现的 UserDetailsServiceImpl.loadUserByUsername()
-        // 以及使用 PasswordEncoder 比对密码
-        Authentication authentication;
-        try {
-            authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(loginDTO.getUsername(), loginDTO.getPassword())
-            );
-        } catch (BadCredentialsException e) {
-            // Spring Security在用户名或密码错误时会抛出此异常
-            log.warn("登录失败: 用户 '{}' 凭据错误", loginDTO.getUsername());
-            // 遵循规范，抛出自定义业务异常，并指定HTTP状态码401
-            throw new ServiceException("用户名或密码错误", 401);
-        } catch (Exception e) {
-            // 捕获其他可能的认证异常，如账户锁定、禁用等
-            log.error("登录时发生未知认证异常，用户: {}", loginDTO.getUsername(), e);
-            throw new ServiceException("认证失败", 401);
-        }
+        // 1. 使用Spring Security的AuthenticationManager进行认证
+        //    它会自动调用下面的 loadUserByUsername 和 PasswordEncoder 来验证
+        Authentication authentication = authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(loginDTO.getUsername(), loginDTO.getPassword())
+        );
 
-        // 2. 认证成功，从Authentication对象中获取用户信息主体
-        UserDetails userDetails = (UserDetails) authentication.getPrincipal();
+        // 2. 将认证信息存入SecurityContext
+        SecurityContextHolder.getContext().setAuthentication(authentication);
 
-        // 3. 使用JWT工具类，根据用户名生成Token
-        String token = jwtUtils.generateToken(userDetails.getUsername());
+        // 3. 从认证信息中获取UserDetails (即我们的User对象)
+        User user = (User) authentication.getPrincipal();
 
-        // 4. 将Token封装到TokenVO中并返回
-        return new TokenVO(token, "Bearer ");
+        // 4. 从User对象中提取权限字符串列表
+        List<String> authorities = user.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.toList());
+
+        // 5. 调用新的generateToken方法，生成包含权限的JWT
+        String jwtToken = jwtUtils.generateToken(user.getUsername(), authorities);
+
+        String tokenHead = "Bearer "; // 定义Token的前缀
+
+        // 6. 封装成 TokenVO 对象并返回
+        return new TokenVO(jwtToken, tokenHead);
     }
 
     @Override
@@ -172,5 +178,20 @@ public class UserServiceImpl implements IUserService {
         }
 
         log.info("用户 '{}' 成功修改了密码。", currentUser.getUsername());
+    }
+
+    @Override
+    public Long getCurrentUserId() {
+        UserDetails userDetails = UserContext.getCurrentUserDetails();
+        if (userDetails == null) {
+            throw new ServiceException("未认证用户", 401);
+        }
+
+        if (userDetails instanceof User) {
+            return ((User) userDetails).getId();
+        } else {
+            // 如果不是预期的User类型，抛出异常
+            throw new ServiceException("用户类型不匹配", 500);
+        }
     }
 }

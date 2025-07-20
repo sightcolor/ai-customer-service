@@ -3,9 +3,9 @@ package studio.jiangnan.system.controller;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 import studio.jiangnan.common.core.R;
-import studio.jiangnan.system.dto.ChangePasswordDTO;
+import studio.jiangnan.system.dto.user.ChangePasswordDTO;
 import studio.jiangnan.system.service.IUserService;
-import studio.jiangnan.system.vo.UserInfoVO;
+import studio.jiangnan.system.vo.user.UserInfoVO;
 
 import javax.validation.Valid;
 

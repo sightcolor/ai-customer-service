@@ -8,10 +8,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import studio.jiangnan.common.core.R;
-import studio.jiangnan.system.dto.LoginDTO;
-import studio.jiangnan.system.dto.RegisterDTO;
+import studio.jiangnan.system.dto.user.LoginDTO;
+import studio.jiangnan.system.dto.user.RegisterDTO;
 import studio.jiangnan.system.service.IUserService;
-import studio.jiangnan.system.vo.TokenVO;
+import studio.jiangnan.system.vo.user.TokenVO;
 
 import javax.validation.Valid;
 

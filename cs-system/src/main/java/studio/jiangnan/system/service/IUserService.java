@@ -1,10 +1,10 @@
 package studio.jiangnan.system.service;
 
-import studio.jiangnan.system.dto.ChangePasswordDTO;
-import studio.jiangnan.system.dto.LoginDTO;
-import studio.jiangnan.system.dto.RegisterDTO;
-import studio.jiangnan.system.vo.TokenVO;
-import studio.jiangnan.system.vo.UserInfoVO;
+import studio.jiangnan.system.dto.user.ChangePasswordDTO;
+import studio.jiangnan.system.dto.user.LoginDTO;
+import studio.jiangnan.system.dto.user.RegisterDTO;
+import studio.jiangnan.system.vo.user.TokenVO;
+import studio.jiangnan.system.vo.user.UserInfoVO;
 
 public interface IUserService {
     /**
@@ -34,4 +34,9 @@ public interface IUserService {
     void changePassword(ChangePasswordDTO changePasswordDTO);
 
 
+    /**
+     * 获取当前已登录用户的ID
+     * @return 当前用户ID
+     */
+    Long getCurrentUserId();
 }
