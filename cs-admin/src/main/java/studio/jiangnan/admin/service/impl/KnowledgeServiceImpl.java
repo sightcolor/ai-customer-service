@@ -1,5 +1,7 @@
 package studio.jiangnan.admin.service.impl;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +15,7 @@ import studio.jiangnan.admin.domain.KnowledgeBase;
 import studio.jiangnan.admin.domain.KnowledgeEntry;
 import studio.jiangnan.admin.mapper.KnowledgeMapper;
 import studio.jiangnan.admin.service.IKnowledgeService;
+import studio.jiangnan.common.core.PageVO;
 import studio.jiangnan.common.utils.HashUtils;
 
 
@@ -144,5 +147,22 @@ public class KnowledgeServiceImpl implements IKnowledgeService {
         }).collect(Collectors.toList());
 
         log.info("知识库加载成功，共加载 {} 条记录到内存缓存。", this.knowledgeCache.size());
+    }
+
+
+    /**
+     * 实现分页查询逻辑
+     */
+    @Override
+    public PageVO<KnowledgeBase> listKnowledgeByPage(Integer pageNum, Integer pageSize, String keyword) {
+        // 1. 创建MyBatis-Plus的分页对象
+        Page<KnowledgeBase> page = new Page<>(pageNum, pageSize);
+
+        // 2. 调用Mapper的方法，传入分页对象和查询参数
+        // MyBatis-Plus的分页插件会自动拦截这个查询，并追加LIMIT语句
+        IPage<KnowledgeBase> resultPage = knowledgeMapper.selectKnowledgePage(page, keyword);
+
+        // 3. 将MyBatis-Plus的IPage对象转换为我们自定义的PageVO对象
+        return new PageVO<>(resultPage.getTotal(), resultPage.getRecords());
     }
 }

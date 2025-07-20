@@ -12,5 +12,20 @@
         WHERE document_hash = #{hash}
     </select>
 
+    <select id="selectKnowledgePage" resultType="studio.jiangnan.admin.domain.KnowledgeBase">
+        SELECT
+        id, question, answer, keywords, create_time, update_time
+        FROM
+        knowledge_base
+        <where>
+            <!-- 如果 keyword 不为null且不为空字符串，则添加此查询条件 -->
+            <if test="keyword != null and keyword != ''">
+                (question LIKE CONCAT('%', #{keyword}, '%') OR keywords LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+        </where>
+        ORDER BY
+        id DESC
+    </select>
+
 
 </mapper>

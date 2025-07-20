@@ -3,6 +3,8 @@ package studio.jiangnan.admin.service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Optional;
+import studio.jiangnan.admin.domain.KnowledgeBase;
+import studio.jiangnan.common.core.PageVO;
 
 /**
  * 知识库核心服务接口 (数据库持久化版)
@@ -43,4 +45,9 @@ public interface IKnowledgeService {
      * @return 返回一个包含处理结果的描述信息，如 "处理完成，新增5条，忽略3条重复知识。"
      */
     String processKnowledgeFile(MultipartFile file);
+
+    /**
+     * 分页查询知识条目
+     */
+    PageVO<KnowledgeBase> listKnowledgeByPage(Integer pageNum, Integer pageSize, String keyword);
 }
