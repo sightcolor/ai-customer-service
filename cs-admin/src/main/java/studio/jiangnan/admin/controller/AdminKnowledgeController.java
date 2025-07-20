@@ -28,11 +28,10 @@ public class AdminKnowledgeController {
      * @param file 用户上传的文件 (multipart/form-data)
      * @return 返回处理结果
      */
-    // 将错误的注解修正为正确的 @Operation
     @Operation(summary = "上传知识库JSON文件",
             description = "管理员接口。上传文件后，系统将进行去重处理并存入数据库，然后自动热加载到内存。这是一个同步操作，完成后会返回处理结果。",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @PreAuthorize("hasAuthority('admin')") // 确保只有'admin'角色的用户可以访问
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')") // 确保只有'ROLE_ADMIN'角色的用户可以访问
     @PostMapping("/upload")
     public ResponseEntity<R<String>> uploadKnowledgeFile(@RequestParam("file") MultipartFile file) {
 

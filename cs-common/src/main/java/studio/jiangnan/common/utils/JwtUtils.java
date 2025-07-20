@@ -3,27 +3,25 @@ package studio.jiangnan.common.utils;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * JWT (JSON Web Token) 工具类
- * 负责Token的生成、解析与校验。
+ * JWT (JSON Web Token) 工具类 (支持权限)
  */
+@Slf4j
 @Component
 public class JwtUtils {
 
-    private static final Logger log = LoggerFactory.getLogger(JwtUtils.class);
-    private static final String CLAIM_KEY_USERNAME = "sub"; // "sub" 是JWT标准中声明主题的字段名
     private static final String CLAIM_KEY_CREATED = "created";
+    private static final String CLAIM_KEY_AUTHORITIES = "authorities";
 
-    // 配置文件中注入配置
     @Value("${jwt.secret}")
     private String secret;
 
@@ -31,105 +29,90 @@ public class JwtUtils {
     private Long expiration;
 
     /**
-     * 根据用户名生成Token
+     * 根据用户名和权限列表生成Token
      *
-     * @param username 用户名
+     * @param username    用户名
+     * @param authorities 权限列表 (e.g., ["ROLE_USER", "ROLE_ADMIN"])
      * @return JWT字符串
      */
-    public String generateToken(String username) {
+    public String generateToken(String username, List<String> authorities) {
         Map<String, Object> claims = new HashMap<>();
-        claims.put(CLAIM_KEY_USERNAME, username);
+        claims.put(CLAIM_KEY_AUTHORITIES, authorities);
         claims.put(CLAIM_KEY_CREATED, new Date());
-        return generateToken(claims);
+        return generateToken(claims, username);
     }
 
     /**
      * 从Token中获取用户名
-     *
-     * @param token JWT字符串
-     * @return 用户名
      */
     public String getUsernameFromToken(String token) {
-        String username;
         try {
             final Claims claims = getClaimsFromToken(token);
-            username = claims.getSubject();
+            return claims.getSubject();
         } catch (Exception e) {
-            username = null;
+            return null;
         }
-        return username;
+    }
+
+    /**
+     * 从Token中获取权限列表
+     */
+    public List<String> getAuthoritiesFromToken(String token) {
+        try {
+            final Claims claims = getClaimsFromToken(token);
+            return claims.get(CLAIM_KEY_AUTHORITIES, List.class);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
      * 验证Token是否有效
-     *
-     * @param token       JWT字符串
-     * @param username    用于校验的用户名
-     * @return true如果有效，false如果无效
      */
     public boolean validateToken(String token, String username) {
         final String tokenUsername = getUsernameFromToken(token);
-        return (tokenUsername.equals(username) && !isTokenExpired(token));
+        return (username != null && username.equals(tokenUsername) && !isTokenExpired(token));
     }
 
     /**
      * 从Token中解析出Claims（负载）
-     *
-     * @param token JWT字符串
-     * @return Claims对象
      */
-    private Claims getClaimsFromToken(String token) {
-        Claims claims;
+    public Claims getClaimsFromToken(String token) {
         try {
-            claims = Jwts.parser()
-                    .setSigningKey(secret) // 使用密钥解析
+            return Jwts.parser()
+                    .setSigningKey(secret)
                     .parseClaimsJws(token)
                     .getBody();
         } catch (Exception e) {
             log.warn("JWT格式验证失败: {}", token);
-            claims = null;
+            return null;
         }
-        return claims;
     }
 
-    /**
-     * 检查Token是否已过期
-     *
-     * @param token JWT字符串
-     * @return true如果已过期，false如果未过期
-     */
     private boolean isTokenExpired(String token) {
-        final Date expirationDate = getExpirationDateFromToken(token);
-        return expirationDate.before(new Date());
+        try {
+            final Date expirationDate = getExpirationDateFromToken(token);
+            return expirationDate.before(new Date());
+        } catch (Exception e) {
+            return true;
+        }
     }
 
-    /**
-     * 从Token中获取过期时间
-     *
-     * @param token JWT字符串
-     * @return 过期时间
-     */
     private Date getExpirationDateFromToken(String token) {
         final Claims claims = getClaimsFromToken(token);
-        return claims.getExpiration();
+        return claims != null ? claims.getExpiration() : null;
     }
 
-    /**
-     * 从claims生成token
-     */
-    private String generateToken(Map<String, Object> claims) {
+    private String generateToken(Map<String, Object> claims, String subject) {
         return Jwts.builder()
                 .setClaims(claims)
+                .setSubject(subject)
                 .setExpiration(generateExpirationDate())
-                .signWith(SignatureAlgorithm.HS512, secret) // 使用HS512算法和密钥签名
+                .signWith(SignatureAlgorithm.HS512, secret)
                 .compact();
     }
 
-    /**
-     * 生成token的过期时间
-     */
     private Date generateExpirationDate() {
-        // 过期时间 = 当前时间 + 配置的有效时长（毫秒）
         return new Date(System.currentTimeMillis() + expiration * 1000);
     }
 }
