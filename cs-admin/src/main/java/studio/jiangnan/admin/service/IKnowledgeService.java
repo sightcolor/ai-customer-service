@@ -5,6 +5,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.Optional;
 import studio.jiangnan.admin.domain.KnowledgeBase;
 import studio.jiangnan.admin.dto.KnowledgeCreateDTO;
+import studio.jiangnan.admin.dto.KnowledgeUpdateDTO;
 import studio.jiangnan.common.core.PageVO;
 
 /**
@@ -58,4 +59,12 @@ public interface IKnowledgeService {
      * @return 创建成功后，返回包含完整信息（如ID）的KnowledgeBase对象
      */
     KnowledgeBase createKnowledge(KnowledgeCreateDTO createDTO);
+
+    /**
+     * [新增] 更新一个已存在的知识条目
+     * @param id 需要更新的知识条目的ID
+     * @param updateDTO 包含更新数据的DTO
+     * @return 更新成功后，返回包含完整信息（如ID）的KnowledgeBase对象
+     */
+    KnowledgeBase updateKnowledge(Long id, KnowledgeUpdateDTO updateDTO);
 }

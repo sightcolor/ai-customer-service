@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import studio.jiangnan.admin.domain.KnowledgeBase;
 import studio.jiangnan.admin.dto.KnowledgeCreateDTO;
+import studio.jiangnan.admin.dto.KnowledgeUpdateDTO;
 import studio.jiangnan.admin.service.IKnowledgeService;
 import studio.jiangnan.common.core.PageVO;
 import studio.jiangnan.common.core.R;
@@ -84,6 +85,7 @@ public class AdminKnowledgeController {
     }
 
     @Operation(summary = "新增知识条目")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     @PostMapping
     public ResponseEntity<R<KnowledgeBase>> createKnowledge(
             @Valid @RequestBody KnowledgeCreateDTO createDTO) {
@@ -94,5 +96,20 @@ public class AdminKnowledgeController {
         return ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(R.success("创建成功", createdKnowledge));
+    }
+
+    /**
+     * 修改知识条目接口
+     */
+    @Operation(summary = "修改知识条目", description = "根据ID完整更新一条知识记录。")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @PutMapping("/{id}") // 使用路径参数 {id} 来指定要更新的资源
+    public ResponseEntity<R<KnowledgeBase>> updateKnowledge(
+            @PathVariable Long id, // 使用 @PathVariable 获取路径中的ID
+            @Valid @RequestBody KnowledgeUpdateDTO updateDTO) {
+
+        KnowledgeBase updatedKnowledge = knowledgeService.updateKnowledge(id, updateDTO);
+
+        return ResponseEntity.ok(R.success("更新成功", updatedKnowledge));
     }
 }

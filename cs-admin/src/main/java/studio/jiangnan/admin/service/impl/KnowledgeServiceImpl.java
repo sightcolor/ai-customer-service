@@ -1,5 +1,6 @@
 package studio.jiangnan.admin.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -14,6 +15,7 @@ import org.springframework.web.multipart.MultipartFile;
 import studio.jiangnan.admin.domain.KnowledgeBase;
 import studio.jiangnan.admin.domain.KnowledgeEntry;
 import studio.jiangnan.admin.dto.KnowledgeCreateDTO;
+import studio.jiangnan.admin.dto.KnowledgeUpdateDTO;
 import studio.jiangnan.admin.mapper.KnowledgeMapper;
 import studio.jiangnan.admin.service.IKnowledgeService;
 import studio.jiangnan.common.core.PageVO;
@@ -203,5 +205,50 @@ public class KnowledgeServiceImpl implements IKnowledgeService {
 
         // 6. 返回包含了数据库生成ID的完整实体对象
         return newKnowledge;
+    }
+
+    /**
+     * 实现更新知识条目的逻辑
+     */
+    @Override
+    @Transactional
+    public KnowledgeBase updateKnowledge(Long id, KnowledgeUpdateDTO updateDTO) {
+        // 1. 检查要更新的知识是否存在
+        KnowledgeBase existingKnowledge = knowledgeMapper.selectById(id);
+        if (existingKnowledge == null) {
+            throw new ServiceException("指定的知识条目不存在", 404);
+        }
+
+        // 2. 准备更新内容，并计算新的哈希值
+        String newContentToHash = updateDTO.getQuestion() + updateDTO.getAnswer();
+        String newHash = HashUtils.sha256(newContentToHash);
+
+        // 3. 检查新内容是否与数据库中【其他】知识条目冲突
+        //    我们需要构造一个查询，查找哈希值匹配但ID不等于当前ID的记录
+        LambdaQueryWrapper<KnowledgeBase> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(KnowledgeBase::getDocumentHash, newHash)
+                .ne(KnowledgeBase::getId, id);
+
+        if (knowledgeMapper.selectCount(wrapper) > 0) {
+            throw new ServiceException("更新后的内容与另一条已存在的知识重复", 409);
+        }
+
+        // 4. 更新实体对象的属性
+        existingKnowledge.setQuestion(updateDTO.getQuestion());
+        existingKnowledge.setAnswer(updateDTO.getAnswer());
+        existingKnowledge.setKeywords(updateDTO.getKeywords());
+        existingKnowledge.setDocumentHash(newHash);
+        // updateTime 数据库会自动更新，也可手动设置
+        existingKnowledge.setUpdateTime(LocalDateTime.now());
+
+        // 5. 执行更新操作
+        knowledgeMapper.updateById(existingKnowledge);
+        log.info("更新知识条目成功，ID: {}", id);
+
+        // 6. 触发内存缓存的热加载
+        this.reloadKnowledgeBase();
+
+        // 7. 返回更新后的完整实体
+        return existingKnowledge;
     }
 }
