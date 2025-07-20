@@ -4,6 +4,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Optional;
 import studio.jiangnan.admin.domain.KnowledgeBase;
+import studio.jiangnan.admin.dto.KnowledgeCreateDTO;
 import studio.jiangnan.common.core.PageVO;
 
 /**
@@ -50,4 +51,11 @@ public interface IKnowledgeService {
      * 分页查询知识条目
      */
     PageVO<KnowledgeBase> listKnowledgeByPage(Integer pageNum, Integer pageSize, String keyword);
+
+    /**
+     * 创建一个新的知识条目
+     * @param createDTO 包含新知识数据的DTO
+     * @return 创建成功后，返回包含完整信息（如ID）的KnowledgeBase对象
+     */
+    KnowledgeBase createKnowledge(KnowledgeCreateDTO createDTO);
 }

@@ -13,9 +13,11 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 import studio.jiangnan.admin.domain.KnowledgeBase;
 import studio.jiangnan.admin.domain.KnowledgeEntry;
+import studio.jiangnan.admin.dto.KnowledgeCreateDTO;
 import studio.jiangnan.admin.mapper.KnowledgeMapper;
 import studio.jiangnan.admin.service.IKnowledgeService;
 import studio.jiangnan.common.core.PageVO;
+import studio.jiangnan.common.exception.ServiceException;
 import studio.jiangnan.common.utils.HashUtils;
 
 
@@ -164,5 +166,42 @@ public class KnowledgeServiceImpl implements IKnowledgeService {
 
         // 3. 将MyBatis-Plus的IPage对象转换为我们自定义的PageVO对象
         return new PageVO<>(resultPage.getTotal(), resultPage.getRecords());
+    }
+
+    /**
+     * 实现创建知识条目的逻辑
+     */
+    @Override
+    @Transactional // 保证操作的原子性
+    public KnowledgeBase createKnowledge(KnowledgeCreateDTO createDTO) {
+        // 1. 计算哈希值用于去重
+        String contentToHash = createDTO.getQuestion() + createDTO.getAnswer();
+        String hash = HashUtils.sha256(contentToHash);
+
+        // 2. 检查数据库中是否已存在内容完全相同的知识
+        if (knowledgeMapper.countByDocumentHash(hash) > 0) {
+            // 如果存在，抛出一个业务异常，并附带409状态码
+            throw new ServiceException("内容完全相同的知识已存在，请勿重复添加。", 409);
+        }
+
+        // 3. 将DTO转换为数据库实体PO
+        KnowledgeBase newKnowledge = new KnowledgeBase();
+        newKnowledge.setQuestion(createDTO.getQuestion());
+        newKnowledge.setAnswer(createDTO.getAnswer());
+        newKnowledge.setKeywords(createDTO.getKeywords());
+        newKnowledge.setDocumentHash(hash);
+        // createTime 和 updateTime 数据库已设置默认值
+        newKnowledge.setCreateTime(LocalDateTime.now());
+        newKnowledge.setUpdateTime(LocalDateTime.now());
+
+        // 4. 插入到数据库
+        knowledgeMapper.insert(newKnowledge);
+        log.info("新增知识条目成功，ID: {}", newKnowledge.getId());
+
+        // 5. 触发内存缓存的热加载，让新知识立即生效
+        this.reloadKnowledgeBase();
+
+        // 6. 返回包含了数据库生成ID的完整实体对象
+        return newKnowledge;
     }
 }

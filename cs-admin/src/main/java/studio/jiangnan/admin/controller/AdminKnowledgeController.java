@@ -4,14 +4,18 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import studio.jiangnan.admin.domain.KnowledgeBase;
+import studio.jiangnan.admin.dto.KnowledgeCreateDTO;
 import studio.jiangnan.admin.service.IKnowledgeService;
 import studio.jiangnan.common.core.PageVO;
 import studio.jiangnan.common.core.R;
+
+import javax.validation.Valid;
 
 // 添加Tag注解，用于API文档分组
 @Tag(name = "知识库管理 (Admin)", description = "提供知识库的上传与维护接口")
@@ -77,5 +81,18 @@ public class AdminKnowledgeController {
         }
         String contentType = file.getContentType();
         return fileName.toLowerCase().endsWith(".json") || "application/json".equals(contentType);
+    }
+
+    @Operation(summary = "新增知识条目")
+    @PostMapping
+    public ResponseEntity<R<KnowledgeBase>> createKnowledge(
+            @Valid @RequestBody KnowledgeCreateDTO createDTO) {
+
+        KnowledgeBase createdKnowledge = knowledgeService.createKnowledge(createDTO);
+
+        // 对于创建成功的操作，返回 HTTP 201 Created 是最佳实践
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(R.success("创建成功", createdKnowledge));
     }
 }
