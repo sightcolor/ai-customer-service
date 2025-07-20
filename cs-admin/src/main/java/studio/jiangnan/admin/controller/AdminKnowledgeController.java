@@ -1,0 +1,69 @@
+package studio.jiangnan.admin.controller;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import studio.jiangnan.admin.service.IKnowledgeService;
+import studio.jiangnan.common.core.R;
+
+// 添加Tag注解，用于API文档分组
+@Tag(name = "知识库管理 (Admin)", description = "提供知识库的上传与维护接口")
+@RestController
+@RequestMapping("/api/admin/knowledge")
+@RequiredArgsConstructor
+public class AdminKnowledgeController {
+
+    private final IKnowledgeService knowledgeService;
+
+    /**
+     * 上传知识库JSON文件
+     * @param file 用户上传的文件 (multipart/form-data)
+     * @return 返回处理结果
+     */
+    // 将错误的注解修正为正确的 @Operation
+    @Operation(summary = "上传知识库JSON文件",
+            description = "管理员接口。上传文件后，系统将进行去重处理并存入数据库，然后自动热加载到内存。这是一个同步操作，完成后会返回处理结果。",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasAuthority('admin')") // 确保只有'admin'角色的用户可以访问
+    @PostMapping("/upload")
+    public ResponseEntity<R<String>> uploadKnowledgeFile(@RequestParam("file") MultipartFile file) {
+
+        // 1. 文件校验
+        if (file.isEmpty() || !isJsonFile(file)) {
+            return ResponseEntity.badRequest().body(R.fail("文件为空或非JSON格式，请检查后重试。"));
+        }
+
+        try {
+            // 2. 调用核心服务处理文件
+            String resultMessage = knowledgeService.processKnowledgeFile(file);
+
+            // 3. 成功响应
+            return ResponseEntity.ok(R.success(resultMessage));
+
+        } catch (Exception e) {
+            // 4. 异常处理
+            // 在Service层我们已经记录了详细错误日志，这里给前端返回一个通用的失败信息
+            return ResponseEntity.internalServerError().body(R.fail("处理文件时发生内部错误：" + e.getMessage()));
+        }
+    }
+
+    /**
+     * 辅助方法：简单校验文件是否为JSON格式
+     */
+    private boolean isJsonFile(MultipartFile file) {
+        String fileName = file.getOriginalFilename();
+        if (fileName == null) {
+            return false;
+        }
+        String contentType = file.getContentType();
+        return fileName.toLowerCase().endsWith(".json") || "application/json".equals(contentType);
+    }
+}

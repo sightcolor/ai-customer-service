@@ -1,4 +1,4 @@
-package studio.jiangnan.system.domain;
+package studio.jiangnan.admin.domain;
 
 import lombok.Data;
 

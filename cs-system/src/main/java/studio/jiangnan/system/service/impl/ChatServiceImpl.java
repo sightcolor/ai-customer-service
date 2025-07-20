@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import studio.jiangnan.admin.service.IKnowledgeService;
 import studio.jiangnan.common.exception.ServiceException;
 import studio.jiangnan.system.client.OllamaChatRequest;
 import studio.jiangnan.system.client.OllamaClient;
@@ -18,7 +19,6 @@ import studio.jiangnan.system.dto.ChatRequestDTO;
 import studio.jiangnan.system.manager.SseSessionManager;
 import studio.jiangnan.system.mapper.ChatHistoryMapper;
 import studio.jiangnan.system.service.IChatService;
-import studio.jiangnan.system.service.IKnowledgeService;
 import studio.jiangnan.system.vo.ChatResponseChunkVO;
 
 import javax.annotation.PreDestroy;
