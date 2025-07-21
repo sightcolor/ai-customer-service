@@ -13,8 +13,8 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.Flux;
 import studio.jiangnan.admin.service.IKnowledgeService;
-import studio.jiangnan.common.exception.ServiceException;
 import studio.jiangnan.system.client.OllamaChatRequest;
 import studio.jiangnan.system.client.OllamaClient;
 import studio.jiangnan.system.client.PromptEngine;
@@ -35,12 +35,12 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
- * 聊天核心业务实现 (V3 - 集成Redis缓存)
- * 编排整个问答流程，处理真正的异步流式数据推送。
+ * 聊天核心业务实现 (桥接模型 - 使用blockLast的最终修复版)
+ * 核心修复：使用 .blockLast() 终端操作符来阻塞当前工作线程，
+ * 直到响应式流完成，从而正确地桥接响应式世界和阻塞的SseEmitter。
  */
 @Service
 @RequiredArgsConstructor
@@ -48,7 +48,7 @@ public class ChatServiceImpl implements IChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatServiceImpl.class);
 
-    // 依赖注入
+    // --- 依赖注入 ---
     private final RedisTemplate<String, Object> redisTemplate;
     private final IKnowledgeService knowledgeService;
     private final OllamaClient ollamaClient;
@@ -57,22 +57,22 @@ public class ChatServiceImpl implements IChatService {
     private final ObjectMapper objectMapper;
     private final SseSessionManager sseSessionManager;
 
+    // --- 线程池 ---
     private final ExecutorService llmExecutor = Executors.newCachedThreadPool(
             r -> new Thread(r, "llm-stream-pool-" + r.hashCode()));
 
-    // 配置项
+    // --- 配置项 ---
     @Value("${llm.model}")
     private String llmModel;
     @Value("${llm.max-history-messages}")
     private int maxHistoryMessages;
 
-    // 缓存相关常量
+    // --- 缓存常量 ---
     private static final String QA_CACHE_PREFIX = "qa:";
-    private static final long QA_CACHE_TTL = 1; // 问答缓存有效期1小时
+    private static final long QA_CACHE_TTL = 1;
     private static final TimeUnit QA_CACHE_TTL_UNIT = TimeUnit.HOURS;
-
     private static final String SESSION_HISTORY_PREFIX = "session:history:";
-    private static final long SESSION_HISTORY_TTL = 30; // 会话历史有效期30分钟
+    private static final long SESSION_HISTORY_TTL = 30;
     private static final TimeUnit SESSION_HISTORY_TTL_UNIT = TimeUnit.MINUTES;
 
 
@@ -85,40 +85,35 @@ public class ChatServiceImpl implements IChatService {
             sessionId = UUID.randomUUID().toString();
             log.info("用户 {} 发起新会话，生成sessionId: {}", userId, sessionId);
         }
-
         final String finalSessionId = sessionId;
-        final AtomicBoolean stopFlag = new AtomicBoolean(false);
+        chatRequestDTO.setSessionId(finalSessionId);
 
         sseSessionManager.add(finalSessionId, emitter);
 
         Runnable cleanup = () -> {
             log.info("Cleaning up SSE session: {}", finalSessionId);
-            stopFlag.set(true);
             sseSessionManager.remove(finalSessionId);
         };
         emitter.onCompletion(cleanup);
         emitter.onTimeout(cleanup);
         emitter.onError((e) -> {
-            log.error("SSE session error for {}: {}", finalSessionId, e.getMessage());
+            log.error("SSE emitter error for session {}: {}", finalSessionId, e.getMessage());
             cleanup.run();
         });
 
         llmExecutor.execute(() -> {
             try {
-                processChatStream(chatRequestDTO, userId, emitter, finalSessionId, stopFlag);
+                processChatStream(chatRequestDTO, userId, emitter);
             } catch (Exception e) {
-                if (!isEmitterCompleted(emitter)) {
-                    log.error("Error during chat stream processing for session {}", finalSessionId, e);
-                    try {
-                        String errorMessage = e instanceof ServiceException ? e.getMessage() : "处理请求时发生内部错误";
-                        emitter.send(SseEmitter.event().name("error").data(objectMapper.writeValueAsString(new ChatResponseChunkVO("ERROR", errorMessage, finalSessionId, null))));
-                    } catch (IOException ioException) {
-                        // 忽略此处异常
-                    } finally {
-                        emitter.completeWithError(e);
-                    }
+                // 如果是因客户端断开连接导致的，这是预期的行为，可以只打一个警告日志
+                if (e.getCause() instanceof IOException) {
+                    log.warn("Stream processing was likely interrupted by client disconnection for session {}: {}", finalSessionId, e.getMessage());
                 } else {
-                    log.warn("Stream for session {} was already completed, could not send error: {}", finalSessionId, e.getMessage());
+                    log.error("处理聊天流时发生顶层异常, session {}", finalSessionId, e);
+                }
+                // 确保无论如何都关闭 Emitter
+                if (!isEmitterCompleted(emitter)) {
+                    emitter.completeWithError(e);
                 }
             }
         });
@@ -126,8 +121,9 @@ public class ChatServiceImpl implements IChatService {
         return emitter;
     }
 
-    private void processChatStream(ChatRequestDTO chatRequestDTO, Long userId, SseEmitter emitter, String sessionId, AtomicBoolean stopFlag) {
+    private void processChatStream(ChatRequestDTO chatRequestDTO, Long userId, SseEmitter emitter) {
         final String userQuestion = chatRequestDTO.getPrompt();
+        final String sessionId = chatRequestDTO.getSessionId();
 
         // 1. 检查问答缓存
         String questionHash = Hashing.sha256().hashString(userQuestion, StandardCharsets.UTF_8).toString();
@@ -135,168 +131,152 @@ public class ChatServiceImpl implements IChatService {
         String cachedAnswer = (String) redisTemplate.opsForValue().get(cacheKey);
 
         if (cachedAnswer != null) {
-            log.info("Session {}: 命中问答缓存！直接从Redis返回。", sessionId);
+            log.info("Session {}: 命中缓存，直接返回。", sessionId);
             try {
-                ChatResponseChunkVO chunk = new ChatResponseChunkVO("CHUNK", cachedAnswer, sessionId, null);
-                emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(chunk)));
-                ChatResponseChunkVO doneChunk = new ChatResponseChunkVO("DONE", null, sessionId, null);
-                emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(doneChunk)));
-            } catch (IOException e) {
-                log.error("发送缓存答案时出错: {}", e.getMessage());
+                sendChunk(emitter, cachedAnswer, sessionId, null);
+                sendDone(emitter, sessionId, null);
+            } catch (Exception e) {
+                // Emitter is handled in finally block
             } finally {
                 emitter.complete();
             }
-            return; // 命中缓存，提前结束
+            return;
         }
 
-        // --- 缓存未命中，开始完整流程 ---
+        // --- 缓存未命中 ---
+        // 2. 创建数据库占位符
+        ChatHistory placeholder = createPlaceholderHistory(chatRequestDTO, userId);
+        Long historyId = placeholder.getId();
 
-        ChatHistory placeholderHistory = new ChatHistory();
-        placeholderHistory.setUserId(userId);
-        placeholderHistory.setSessionId(sessionId);
-        placeholderHistory.setPrompt(userQuestion);
-        placeholderHistory.setResponse("PENDING");
-        placeholderHistory.setCreateTime(LocalDateTime.now());
-        placeholderHistory.setUpdateTime(LocalDateTime.now());
-        chatHistoryMapper.insert(placeholderHistory);
-        Long historyId = placeholderHistory.getId();
+        // 3. 构建Prompt
+        List<OllamaChatRequest.Message> messages = buildMessages(chatRequestDTO, userId, historyId);
+        OllamaChatRequest ollamaRequest = OllamaChatRequest.builder()
+                .model(llmModel).messages(messages).stream(true).build();
 
-        StringBuilder fullResponse = new StringBuilder();
+        final StringBuilder fullResponse = new StringBuilder();
 
-        // 2. 从Redis读取会话历史
-        String sessionKey = SESSION_HISTORY_PREFIX + sessionId;
         try {
-            List<Object> historyObjects = redisTemplate.opsForList().range(sessionKey, 0, maxHistoryMessages - 1);
-            List<ChatHistory> histories;
+            // 【最终修复】使用doOn...系列副作用操作符，并以.blockLast()结束。
+            ollamaClient.streamChat(ollamaRequest)
+                    .map(ollamaClient::parseContentFromChunk)
+                    .filter(content -> !content.isEmpty())
+                    .doOnNext(content -> { // doOnNext用于处理每个元素
+                        try {
+                            fullResponse.append(content);
+                            sendChunk(emitter, content, sessionId, historyId);
+                        } catch (IOException e) {
+                            // 这个异常通常意味着客户端关闭了连接，我们需要向上抛出以中断流
+                            throw new RuntimeException("SSE send failed, likely client disconnected.", e);
+                        }
+                    })
+                    .doOnError(error -> { // doOnError用于处理错误
+                        log.error("Ollama流处理失败, session {}", sessionId, error);
+                        try {
+                            sendError(emitter, "LLM服务处理时发生错误: " + error.getMessage(), sessionId);
+                        } catch (Exception e) { /* ignore */ }
+                    })
+                    .blockLast(); // 关键！阻塞当前线程(llmExecutor的线程)，直到流完成或出错。
 
-            if (!CollectionUtils.isEmpty(historyObjects)) {
-                log.info("Session {}: 从Redis加载了 {} 条对话历史。", sessionId, historyObjects.size());
-                histories = historyObjects.stream()
-                        .map(obj -> objectMapper.convertValue(obj, ChatHistory.class))
-                        .collect(Collectors.toList());
-            } else {
-                log.info("Session {}: Redis中无对话历史，从数据库查询。", sessionId);
-                histories = chatHistoryMapper.selectList(new LambdaQueryWrapper<ChatHistory>()
-                        .eq(ChatHistory::getUserId, userId)
-                        .eq(ChatHistory::getSessionId, sessionId)
-                        .ne(ChatHistory::getId, historyId)
-                        .ne(ChatHistory::getResponse, "PENDING")
-                        .orderByDesc(ChatHistory::getCreateTime)
-                        .last("LIMIT " + maxHistoryMessages));
-            }
+            // 如果流正常完成，发送DONE事件
+            log.info("Ollama流正常结束, session {}", sessionId);
+            sendDone(emitter, sessionId, historyId);
 
-            // 3. 构建Prompt (RAG流程)
-            final List<OllamaChatRequest.Message> messages;
-            Optional<String> knowledgeContextOpt = knowledgeService.search(userQuestion);
-            if (knowledgeContextOpt.isPresent()) {
-                log.info("Session {}: 知识库命中！将使用增强型Prompt。", sessionId);
-                messages = promptEngine.buildChatMessagesWithKnowledge(histories, knowledgeContextOpt.get(), userQuestion);
-            } else {
-                log.info("Session {}: 知识库未命中。使用标准对话模式。", sessionId);
-                messages = promptEngine.buildChatMessages(histories, userQuestion);
-            }
-
-//            // 打印message列表
-//            try {
-//                log.info("Session {}: 即将发送给LLM的完整消息列表:\n{}",
-//                        sessionId,
-//                        objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(messages));
-//            } catch (JsonProcessingException e) {
-//                log.warn("无法序列化messages列表进行日志打印", e);
-//            }
-
-            // 4. 调用LLM
-            OllamaChatRequest ollamaRequest = OllamaChatRequest.builder()
-                    .model(llmModel)
-                    .messages(messages)
-                    .stream(true)
-                    .build();
-
-            ollamaClient.streamChat(ollamaRequest, (jsonLine) -> {
-                if (stopFlag.get()) return;
-                try {
-                    com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(jsonLine);
-                    String content = "";
-                    if (node.has("message") && node.get("message").has("content")) {
-                        content = node.get("message").get("content").asText();
-                    } else if (node.has("response")) {
-                        content = node.get("response").asText();
-                    }
-
-                    if (content != null && !content.isEmpty()) {
-                        fullResponse.append(content);
-                        ChatResponseChunkVO chunk = new ChatResponseChunkVO("CHUNK", content, sessionId, historyId);
-                        emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(chunk)));
-                    }
-
-                    if (node.has("done") && node.get("done").asBoolean()) {
-                        stopFlag.set(true);
-                    }
-                } catch (IOException e) {
-                    stopFlag.set(true);
-                    throw new RuntimeException("SSE send error", e);
-                }
-            }, stopFlag);
-
-            if (!stopFlag.get() && !isEmitterCompleted(emitter)) {
-                ChatResponseChunkVO doneChunk = new ChatResponseChunkVO("DONE", null, sessionId, historyId);
-                emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(doneChunk)));
-            }
-
-        } catch (Exception e) {
+        } catch (IOException e) {
             throw new RuntimeException(e);
         } finally {
+            // 无论成功还是失败，都确保关闭emitter并执行后续任务
             if (!isEmitterCompleted(emitter)) {
                 emitter.complete();
             }
-            log.info("Background task for session {} finished.", sessionId);
-
-            if (fullResponse.length() > 0) {
-                String finalAnswer = fullResponse.toString();
-
-                // 5. 异步更新数据库
-                updateChatHistoryAsync(historyId, finalAnswer);
-
-                // 6. 将问答结果存入Redis缓存
-                redisTemplate.opsForValue().set(cacheKey, finalAnswer, QA_CACHE_TTL, QA_CACHE_TTL_UNIT);
-                log.info("Session {}: 已将问答结果存入Redis缓存，Key: {}", sessionId, cacheKey);
-
-                // 7. 将新对话存入Redis会话历史
-                ChatHistory currentTurn = new ChatHistory();
-                currentTurn.setPrompt(userQuestion);
-                currentTurn.setResponse(finalAnswer);
-
-                redisTemplate.opsForList().leftPush(sessionKey, currentTurn);
-                redisTemplate.expire(sessionKey, SESSION_HISTORY_TTL, SESSION_HISTORY_TTL_UNIT);
-                log.info("Session {}: 已将会话历史存入Redis，Key: {}", sessionId, sessionKey);
-
-            } else {
-                updateChatHistoryAsync(historyId, "CANCELED OR NO RESPONSE");
-            }
+            handlePostStreamTasks(historyId, fullResponse.toString(), cacheKey, userQuestion, sessionId);
         }
     }
 
     private boolean isEmitterCompleted(SseEmitter emitter) {
         try {
+            // 尝试发送一个注释事件来检查连接是否仍然有效
             emitter.send(SseEmitter.event().comment("health-check"));
             return false;
         } catch (Exception e) {
-            log.debug("Emitter already completed or broken: {}", e.getMessage());
             return true;
         }
     }
 
-    @Override
-    public void stopStream(String sessionId) {
-        SseEmitter emitter = sseSessionManager.get(sessionId);
-        if (emitter == null) {
-            throw new ServiceException("指定的会话不存在或已结束", 404);
-        }
-        emitter.complete();
-        log.info("Stop signal sent to session: {}. Emitter completed.", sessionId);
+    // --- 辅助方法 ---
+    private void sendChunk(SseEmitter emitter, String content, String sessionId, Long historyId) throws IOException {
+        ChatResponseChunkVO chunk = new ChatResponseChunkVO("CHUNK", content, sessionId, historyId);
+        emitter.send(SseEmitter.event().data(serialize(chunk)));
     }
 
-    @Async("taskExecutor") // 确保您有一个名为"taskExecutor"的线程池Bean
+    private void sendDone(SseEmitter emitter, String sessionId, Long historyId) throws IOException {
+        ChatResponseChunkVO doneChunk = new ChatResponseChunkVO("DONE", null, sessionId, historyId);
+        emitter.send(SseEmitter.event().data(serialize(doneChunk)));
+    }
+
+    private void sendError(SseEmitter emitter, String errorMessage, String sessionId) throws IOException {
+        ChatResponseChunkVO errorChunk = new ChatResponseChunkVO("ERROR", errorMessage, sessionId, null);
+        emitter.send(SseEmitter.event().name("error").data(serialize(errorChunk)));
+    }
+
+    private ChatHistory createPlaceholderHistory(ChatRequestDTO chatRequestDTO, Long userId) {
+        ChatHistory placeholderHistory = new ChatHistory();
+        placeholderHistory.setUserId(userId);
+        placeholderHistory.setSessionId(chatRequestDTO.getSessionId());
+        placeholderHistory.setPrompt(chatRequestDTO.getPrompt());
+        placeholderHistory.setResponse("PENDING");
+        placeholderHistory.setCreateTime(LocalDateTime.now());
+        placeholderHistory.setUpdateTime(LocalDateTime.now());
+        chatHistoryMapper.insert(placeholderHistory);
+        return placeholderHistory;
+    }
+
+    private List<OllamaChatRequest.Message> buildMessages(ChatRequestDTO chatRequestDTO, Long userId, Long currentHistoryId) {
+        String sessionKey = SESSION_HISTORY_PREFIX + chatRequestDTO.getSessionId();
+        List<ChatHistory> histories;
+        List<Object> historyObjects = redisTemplate.opsForList().range(sessionKey, 0, maxHistoryMessages - 1);
+        if (!CollectionUtils.isEmpty(historyObjects)) {
+            histories = historyObjects.stream().map(obj -> objectMapper.convertValue(obj, ChatHistory.class)).collect(Collectors.toList());
+        } else {
+            histories = chatHistoryMapper.selectList(new LambdaQueryWrapper<ChatHistory>()
+                    .eq(ChatHistory::getUserId, userId).eq(ChatHistory::getSessionId, chatRequestDTO.getSessionId())
+                    .ne(ChatHistory::getId, currentHistoryId).ne(ChatHistory::getResponse, "PENDING")
+                    .orderByDesc(ChatHistory::getCreateTime).last("LIMIT " + maxHistoryMessages));
+        }
+        Optional<String> knowledgeContextOpt = knowledgeService.search(chatRequestDTO.getPrompt(), userId);
+        if (knowledgeContextOpt.isPresent()) {
+            return promptEngine.buildChatMessagesWithKnowledge(histories, knowledgeContextOpt.get(), chatRequestDTO.getPrompt());
+        } else {
+            return promptEngine.buildChatMessages(histories, chatRequestDTO.getPrompt());
+        }
+    }
+
+    private String serialize(Object object) {
+        try {
+            return objectMapper.writeValueAsString(object);
+        } catch (JsonProcessingException e) {
+            log.error("Failed to serialize object to JSON", e);
+            return "{\"type\":\"ERROR\",\"content\":\"Internal serialization error\"}";
+        }
+    }
+
+    private void handlePostStreamTasks(Long historyId, String finalAnswer, String cacheKey, String userQuestion, String sessionId) {
+        if (finalAnswer != null && !finalAnswer.isEmpty()) {
+            updateChatHistoryAsync(historyId, finalAnswer);
+            redisTemplate.opsForValue().set(cacheKey, finalAnswer, QA_CACHE_TTL, QA_CACHE_TTL_UNIT);
+            log.info("Session {}: 已将问答结果存入Redis缓存", sessionId);
+            ChatHistory currentTurn = new ChatHistory();
+            currentTurn.setPrompt(userQuestion);
+            currentTurn.setResponse(finalAnswer);
+            String sessionKey = SESSION_HISTORY_PREFIX + sessionId;
+            redisTemplate.opsForList().leftPush(sessionKey, currentTurn);
+            redisTemplate.expire(sessionKey, SESSION_HISTORY_TTL, SESSION_HISTORY_TTL_UNIT);
+            log.info("Session {}: 已将会话历史存入Redis", sessionId);
+        } else {
+            updateChatHistoryAsync(historyId, "CANCELED OR NO RESPONSE");
+        }
+    }
+
+    @Async("taskExecutor")
     public void updateChatHistoryAsync(Long historyId, String fullResponse) {
         try {
             log.info("Attempting to update history ID {} with response.", historyId);
@@ -312,6 +292,15 @@ public class ChatServiceImpl implements IChatService {
             }
         } catch (Exception e) {
             log.error("异步更新聊天历史记录 {} 失败: {}", historyId, e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void stopStream(String sessionId) {
+        SseEmitter emitter = sseSessionManager.get(sessionId);
+        if (emitter != null) {
+            emitter.complete();
+            log.info("Stop signal sent to session: {}. Emitter completed.", sessionId);
         }
     }
 

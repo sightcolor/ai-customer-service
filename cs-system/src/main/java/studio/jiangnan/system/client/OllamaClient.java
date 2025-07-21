@@ -1,98 +1,97 @@
 package studio.jiangnan.system.client;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.*;
-import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.ResolvableType;
+import org.springframework.core.codec.StringDecoder;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import studio.jiangnan.common.exception.ServiceException;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
-import java.util.stream.Collectors;
+import java.util.Collections;
 
 /**
- * Ollama HTTP客户端
- * 负责将Java业务请求转换为对Ollama服务的HTTP请求，并实时处理流式响应。
+ * Ollama HTTP客户端 (最终修复版)
+ * 核心修复：通过处理原始字节流 (DataBuffer) 并使用流式解码器 (StringDecoder)
+ * 来绕过WebClient的响应体缓冲问题，实现真正的端到端流式处理。
  */
 @Component
 public class OllamaClient {
 
     private static final Logger log = LoggerFactory.getLogger(OllamaClient.class);
 
-    @Value("${ollama.api.url}")
-    private String ollamaApiUrl;
+    private final WebClient webClient;
+    private final ObjectMapper objectMapper;
+    private final StringDecoder stringDecoder; // 用于流式解码
 
-    @Autowired
-    private RestTemplate restTemplate;
+    public OllamaClient(@Qualifier("ollamaWebClient") WebClient webClient, ObjectMapper objectMapper) {
+        this.webClient = webClient;
+        this.objectMapper = objectMapper;
+        // 使用构造函数来创建实例，这是兼容所有版本的方式
+        this.stringDecoder = StringDecoder.allMimeTypes(true);
+    }
 
     /**
-     * 向Ollama发起流式聊天请求，并实时处理每一行响应。
+     * 以流式方式与Ollama聊天，并返回一个真正的、实时的、包含内容的响应式流。
      *
-     * @param request      请求体
-     * @param lineConsumer 每一行JSON数据的消费者回调函数
-     * @param stopFlag     一个原子布尔值，用于从外部通知此方法停止读取
+     * @param request 聊天请求对象。
+     * @return 一个Flux<String>，每个元素是Ollama返回的一个内容块。
      */
-    public void streamChat(OllamaChatRequest request, Consumer<String> lineConsumer, AtomicBoolean stopFlag) {
-        String url = ollamaApiUrl + "/api/chat";
-        RequestEntity<OllamaChatRequest> requestEntity = RequestEntity
-                .post(URI.create(url))
-                .accept(MediaType.APPLICATION_OCTET_STREAM) // 明确接受流式数据
-                .body(request);
+    public Flux<String> streamChat(OllamaChatRequest request) {
+        log.info("向Ollama发起【真正的】流式请求, model: {}", request.getModel());
 
+        // 1. 获取最底层的、未经缓冲的原始字节流
+        Flux<DataBuffer> dataBufferFlux = webClient.post()
+                .uri("/api/chat")
+                .accept(MediaType.APPLICATION_STREAM_JSON, new MediaType("application", "x-ndjson"))
+                .bodyValue(request)
+                .retrieve()
+                .onStatus(
+                        status -> status.isError(),
+                        clientResponse -> clientResponse.bodyToMono(String.class)
+                                .flatMap(errorBody -> {
+                                    log.error("Ollama服务返回错误状态码: {}，错误信息: {}", clientResponse.statusCode(), errorBody);
+                                    return Mono.error(new ServiceException("LLM服务请求失败: " + errorBody, clientResponse.statusCode().value()));
+                                })
+                )
+                // 【关键】获取原始字节流，而不是解码后的字符串流
+                .bodyToFlux(DataBuffer.class);
+
+        // 2. 将原始字节流实时解码为按行分割的字符串流
+        return stringDecoder.decode(dataBufferFlux,
+                        ResolvableType.forClass(String.class),
+                        null,
+                        Collections.emptyMap())
+                // --- 流生命周期日志 ---
+                .doOnSubscribe(subscription -> log.info("成功订阅Ollama【字节】响应流。"))
+                .doOnNext(line -> log.info("从Ollama流式解码出一行: {}", line)) // 改为INFO级别，确保我们能看到
+                .doOnError(error -> log.error("处理Ollama响应流时发生错误。", error))
+                .doOnComplete(() -> log.info("Ollama响应流已自然结束。"))
+                .doOnCancel(() -> log.warn("Ollama响应流被下游取消。"));
+    }
+
+    /**
+     * 这个辅助方法保持不变，因为它处理的是已经解码好的单行JSON字符串。
+     */
+    public String parseContentFromChunk(String jsonChunk) {
         try {
-            restTemplate.execute(url, HttpMethod.POST,
-                    restTemplate.httpEntityCallback(requestEntity, OllamaChatRequest.class),
-                    (ClientHttpResponse response) -> {
-                        if (response.getStatusCode().isError()) {
-                            String errorBody = new BufferedReader(new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))
-                                    .lines().collect(Collectors.joining("\n"));
-                            log.error("Ollama服务返回错误状态码: {}，错误信息: {}", response.getStatusCode(), errorBody);
-                            if (response.getStatusCode() == HttpStatus.SERVICE_UNAVAILABLE) {
-                                throw new ServiceException("LLM服务不可用，请稍后再试", 503);
-                            } else {
-                                throw new ServiceException("LLM服务请求失败: " + errorBody, response.getStatusCode().value());
-                            }
-                        }
-
-                        // 使用 try-with-resources 确保 reader 在任何情况下都能被关闭
-                        try (BufferedReader reader = new BufferedReader(new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))) {
-                            String line;
-                            // !stopFlag.get()，用于外部中断
-                            while (!stopFlag.get() && (line = reader.readLine()) != null) {
-                                if (!line.trim().isEmpty()) {
-                                    // 每读到一行，就立即调用回调函数
-                                    lineConsumer.accept(line);
-                                }
-                            }
-                            if (stopFlag.get()) {
-                                log.info("Ollama流式读取被外部信号主动停止。");
-                            } else {
-                                log.info("Ollama流已自然结束。");
-                            }
-                        } catch (IOException e) {
-                            // 这个异常一般发生在网络中断或流被强制关闭时
-                            log.warn("读取Ollama响应流时发生IO异常: {}", e.getMessage());
-                            // 重新抛出，让上层知道流处理已中断
-                            throw new ServiceException("LLM响应流读取中断", 500);
-                        }
-                        return null; // ResponseExtractor 需要一个返回值，返回null即可
-                    });
-        } catch (Exception e) {
-            // 捕获所有类型的异常，包括RestClientException和我们内部抛出的ServiceException
-            log.error("调用Ollama服务时发生错误: {}", e.getMessage(), e);
-            if (e instanceof ServiceException) {
-                throw (ServiceException) e;
+            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(jsonChunk);
+            if (node.has("message") && node.get("message").has("content")) {
+                return node.get("message").get("content").asText();
             }
-            throw new ServiceException("LLM服务连接失败或不可用", 503);
+            if (node.has("response")) {
+                return node.get("response").asText();
+            }
+        } catch (Exception e) {
+            log.warn("解析Ollama JSON块失败: '{}', 错误: {}", jsonChunk, e.getMessage());
         }
+        return "";
     }
 }

@@ -30,8 +30,7 @@ logging:
     org.springframework: warn
 
 ollama:
-  api:
-    url: http://localhost:11434
+  base-url: http://localhost:11434
 
 llm:
   model: qwen:1.8b-chat
