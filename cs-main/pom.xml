@@ -18,10 +18,7 @@
             <groupId>studio.jiangnan</groupId>
             <artifactId>cs-system</artifactId>
         </dependency>
-        <dependency>
-            <groupId>studio.jiangnan</groupId>
-            <artifactId>cs-admin</artifactId>
-        </dependency>
+
 
         <!-- MySQL Driver  -->
         <dependency>

@@ -1,0 +1,34 @@
+server:
+  port: 8083
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/ai_customer_service_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: zhangzhe
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 5
+  redis:
+    host: 127.0.0.1
+    port: 6379
+    database: 0
+
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    virtual-host: /
+
+vector-store:
+  chroma:
+    host: localhost
+    port: 8000
+    collection-name: "customer_service_kb"
+

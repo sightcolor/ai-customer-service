@@ -14,7 +14,6 @@
     <!-- 2. 声明所有子模块 (包括旧的和新的) -->
     <modules>
         <!-- 旧的模块 (重构完成后将被删除) -->
-        <module>cs-admin</module>
         <module>cs-system</module>
         <module>cs-main</module>
 
