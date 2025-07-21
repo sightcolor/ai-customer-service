@@ -1,4 +1,4 @@
-package studio.jiangnan.system.vo.history;
+package studio.jiangnan.history.vo;
 
 import lombok.Data;
 

@@ -1,4 +1,4 @@
-package studio.jiangnan.system.vo;
+package studio.jiangnan.history.vo;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.AllArgsConstructor;

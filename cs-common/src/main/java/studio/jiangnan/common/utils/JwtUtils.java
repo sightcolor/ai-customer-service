@@ -16,7 +16,7 @@ import java.util.Map;
  * JWT (JSON Web Token) 工具类 (支持权限)
  */
 @Slf4j
-@Component
+//@Component
 public class JwtUtils {
 
     private static final String CLAIM_KEY_CREATED = "created";

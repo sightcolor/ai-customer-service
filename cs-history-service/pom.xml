@@ -57,5 +57,9 @@
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-bootstrap</artifactId>
         </dependency>
+        <dependency>
+            <groupId>studio.jiangnan</groupId>
+            <artifactId>cs-history-api</artifactId>
+        </dependency>
     </dependencies>
 </project>

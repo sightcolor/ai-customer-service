@@ -1,4 +1,4 @@
-package studio.jiangnan.system.service.impl;
+package studio.jiangnan.history.serviceImpl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -9,11 +9,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import studio.jiangnan.common.core.PageVO;
 import studio.jiangnan.common.exception.ServiceException;
-import studio.jiangnan.system.domain.ChatHistory;
-import studio.jiangnan.system.mapper.ChatHistoryMapper;
-import studio.jiangnan.system.service.IHistoryService;
-import studio.jiangnan.system.vo.HistoryMessageVO;
-import studio.jiangnan.system.vo.history.HistorySessionVO;
+import studio.jiangnan.history.domain.ChatHistory;
+import studio.jiangnan.history.mapper.ChatHistoryMapper;
+import studio.jiangnan.history.service.IHistoryService;
+import studio.jiangnan.history.vo.HistoryMessageVO;
+import studio.jiangnan.history.vo.HistorySessionVO;
 
 import java.util.List;
 import java.util.stream.Collectors;

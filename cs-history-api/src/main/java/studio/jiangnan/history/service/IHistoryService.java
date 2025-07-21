@@ -1,9 +1,13 @@
-package studio.jiangnan.system.service;
+package studio.jiangnan.history.service;
+
+
 
 import studio.jiangnan.common.core.PageVO;
-import studio.jiangnan.system.vo.HistoryMessageVO;
-import studio.jiangnan.system.vo.history.HistorySessionVO;
+import studio.jiangnan.history.vo.HistoryMessageVO;
+import studio.jiangnan.history.vo.HistorySessionVO;
+
 import java.util.List;
+
 /**
  *历史记录与反馈模块
  */

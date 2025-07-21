@@ -8,7 +8,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import studio.jiangnan.common.core.R; // 导入统一响应对象
 import studio.jiangnan.system.dto.ChatRequestDTO;
 import studio.jiangnan.system.service.IChatService;
-import studio.jiangnan.system.service.IUserService; // 保留 IUserService 的导入
 
 import javax.validation.Valid;
 

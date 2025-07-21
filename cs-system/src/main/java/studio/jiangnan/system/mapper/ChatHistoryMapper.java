@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import studio.jiangnan.system.domain.ChatHistory;
-import studio.jiangnan.system.vo.history.HistorySessionVO;
 
 /**
  * 聊天历史记录Mapper
