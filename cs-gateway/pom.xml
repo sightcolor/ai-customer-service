@@ -10,38 +10,36 @@
     </parent>
 
     <artifactId>cs-gateway</artifactId>
-    <description>API Gateway for the microservices</description>
+    <description>API Gateway for all microservices</description>
 
     <dependencies>
-        <!-- Spring Cloud Gateway -->
+        <!-- 1. Spring Cloud Gateway -->
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-gateway</artifactId>
         </dependency>
 
-        <!-- Nacos Discovery Client for service discovery -->
+        <!-- 2. Nacos Discovery Client (for dynamic routing) -->
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
         </dependency>
 
-        <!-- Redis for Rate Limiting -->
+        <!-- 3. Bootstrap starter for new config model -->
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-bootstrap</artifactId>
         </dependency>
 
-        <!-- JWT and Security related dependencies for global authentication filter -->
-        <dependency>
-            <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt</artifactId>
-            <version>0.9.1</version>
-        </dependency>
-
-        <!-- Dependency for cs-common if needed (e.g., for R.java) -->
+        <!-- 4. Dependency to cs-common (for JwtUtils etc.) -->
         <dependency>
             <groupId>studio.jiangnan</groupId>
             <artifactId>cs-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
         </dependency>
     </dependencies>
 </project>

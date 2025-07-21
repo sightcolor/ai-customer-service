@@ -1,0 +1,55 @@
+server:
+  port: 8080
+
+spring:
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          enabled: true
+          lower-case-service-id: true
+
+      routes:
+        - id: route_account_auth
+          uri: lb://cs-account-service
+          predicates:
+            - Path=/api/auth/**
+
+        - id: route_history
+          uri: lb://cs-history-service
+          predicates:
+            - Path=/api/history/**
+
+        - id: route_knowledge
+          uri: lb://cs-knowledge-service
+          predicates:
+            - Path=/api/knowledge/**, /api/admin/knowledge/**
+
+        - id: route_chat
+          uri: lb://cs-chat-service
+          predicates:
+            - Path=/api/chat/**
+
+  main:
+    web-application-type: reactive
+  webflux:
+    base-path: /
+
+
+gateway:
+  globalcors:
+    cors-configurations:
+      '[/**]':
+        allowedOrigins: "*"
+        allowedMethods:
+          - GET
+          - POST
+          - PUT
+          - DELETE
+          - OPTIONS
+        allowedHeaders: "*"
+        allowCredentials: true
+        maxAge: 3600
+
+
+

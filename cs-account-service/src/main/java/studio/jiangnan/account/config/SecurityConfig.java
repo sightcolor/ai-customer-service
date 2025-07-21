@@ -16,15 +16,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.client.RestTemplate;
-import studio.jiangnan.account.filter.JwtAuthenticationTokenFilter;
+
 
 @Configuration
 @EnableWebSecurity
 @EnableGlobalMethodSecurity(prePostEnabled = true) // 启用方法级别的权限控制
 public class SecurityConfig {
 
-    @Autowired
-    private JwtAuthenticationTokenFilter jwtAuthenticationTokenFilter;
+
 
     /**
      * 定义密码加密器
@@ -73,10 +72,6 @@ public class SecurityConfig {
                 // 对于所有其他请求，都要求必须经过身份认证
                 .anyRequest().authenticated();
 
-        // 4. [核心] 将我们自定义的JWT过滤器添加到Spring Security的过滤器链中
-        // 这个过滤器必须在 UsernamePasswordAuthenticationFilter 之前执行，
-        // 因为我们需要先通过JWT解析出用户信息，填充到SecurityContext中。
-        http.addFilterBefore(jwtAuthenticationTokenFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }

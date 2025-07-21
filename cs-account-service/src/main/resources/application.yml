@@ -25,6 +25,8 @@ spring:
         min-idle: 0
 
 jwt:
+  secret: "y1s1"
   expiration: 86400
-  tokenHead: "Bearer "
-  secret: 123456
+  ignore-urls:
+    - /api/auth/login
+    - /api/auth/register

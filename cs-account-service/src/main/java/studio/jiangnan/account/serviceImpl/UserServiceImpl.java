@@ -96,8 +96,8 @@ public class UserServiceImpl implements IUserService {
                 .map(GrantedAuthority::getAuthority)
                 .collect(Collectors.toList());
 
-        // 5. 调用新的generateToken方法，生成包含权限的JWT
-        String jwtToken = jwtUtils.generateToken(user.getUsername(), authorities);
+        // 5. 调用新的generateToken方法，将 user.getId() 也传递进去
+        String jwtToken = jwtUtils.generateToken(user.getId(), user.getUsername(), authorities);
 
         String tokenHead = "Bearer "; // 定义Token的前缀
 
