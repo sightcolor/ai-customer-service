@@ -61,5 +61,10 @@
             <groupId>studio.jiangnan</groupId>
             <artifactId>cs-history-api</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 </project>

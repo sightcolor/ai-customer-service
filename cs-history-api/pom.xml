@@ -35,5 +35,12 @@
             <artifactId>lombok</artifactId>
             <scope>provided</scope>
         </dependency>
+
+        <!-- 必须：为了在接口方法上使用 @PostMapping 等注解 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+            <scope>provided</scope> <!-- 设置为 provided，因为 API 模块本身不需要启动 web 服务 -->
+        </dependency>
     </dependencies>
 </project>

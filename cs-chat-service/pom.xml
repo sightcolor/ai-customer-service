@@ -31,6 +31,12 @@
             <artifactId>cs-knowledge-api</artifactId>
         </dependency>
 
+        <!-- 5. 依赖【公共】模块 -->
+        <dependency>
+            <groupId>studio.jiangnan</groupId>
+            <artifactId>cs-common</artifactId>
+        </dependency>
+
         <!-- Spring Boot Web Starter for SSE -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -57,6 +63,32 @@
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-bootstrap</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- Add Spring Cloud LoadBalancer for Feign client-side load balancing -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
+        </dependency>
+
+        <!-- ==================== 添加这个依赖！ ==================== -->
+        <!-- MySQL Driver -->
+        <dependency>
+            <groupId>mysql</groupId>
+            <artifactId>mysql-connector-java</artifactId>
+            <scope>runtime</scope> <!-- 通常设置为 runtime 作用域 -->
+        </dependency>
+        <!-- ========================================================= -->
+
+        <!-- Mybatis-Plus Starter (如果 ChatService 还需要直连数据库) -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-boot-starter</artifactId>
         </dependency>
     </dependencies>
 </project>

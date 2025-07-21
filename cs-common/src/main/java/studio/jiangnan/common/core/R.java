@@ -1,10 +1,15 @@
 package studio.jiangnan.common.core;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import lombok.NoArgsConstructor;
+
 import java.io.Serializable;
 
 // T是泛型，代表data字段的类型
+@NoArgsConstructor
 public class R<T> implements Serializable {
     private static final long serialVersionUID = 1L;
+    private static final int SUCCESS_CODE = 200;
 
     private int code;
     private String message;
@@ -50,4 +55,14 @@ public class R<T> implements Serializable {
     public void setMessage(String message) { this.message = message; }
     public T getData() { return data; }
     public void setData(T data) { this.data = data; }
+
+    // ==================== [START OF CHANGE] ====================
+    /**
+     * 判断当前响应是否为成功状态。
+     * @return 如果 code 是 200，则返回 true，否则返回 false。
+     */
+    @JsonIgnore // 这个注解告诉 Jackson 在序列化为JSON时忽略这个方法
+    public boolean isSuccess() {
+        return this.code == SUCCESS_CODE;
+    }
 }

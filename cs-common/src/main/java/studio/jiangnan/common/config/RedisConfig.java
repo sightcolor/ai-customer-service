@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.jsontype.impl.LaissezFaireSubTypeValidator;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary; // 1. 导入 @Primary 注解
@@ -28,6 +29,10 @@ public class RedisConfig {
         om.setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.ANY);
         // activateDefaultTyping方法被废弃，使用新的方法
         om.activateDefaultTyping(LaissezFaireSubTypeValidator.instance, ObjectMapper.DefaultTyping.NON_FINAL);
+
+
+        // 注册 Java 8 时间模块，让 ObjectMapper 能够正确序列化/反序列化 LocalDateTime 等类型
+        om.registerModule(new JavaTimeModule());
         jacksonSerializer.setObjectMapper(om);
 
         // String的序列化

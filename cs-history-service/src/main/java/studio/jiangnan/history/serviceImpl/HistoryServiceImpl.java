@@ -15,6 +15,7 @@ import studio.jiangnan.history.service.IHistoryService;
 import studio.jiangnan.history.vo.HistoryMessageVO;
 import studio.jiangnan.history.vo.HistorySessionVO;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -119,5 +120,32 @@ public class HistoryServiceImpl implements IHistoryService {
                 .eq(ChatHistory::getSessionId, sessionId);
 
         chatHistoryMapper.delete(deleteWrapper);
+    }
+
+    @Override
+    public Long createHistory(ChatHistory chatHistory) {
+        chatHistoryMapper.insert(chatHistory);
+        // insert后，ID会自动回填到 chatHistory 对象中
+        return chatHistory.getId();
+    }
+
+    @Override
+    public void updateHistoryResponse(Long id, String response) {
+        ChatHistory updateEntity = new ChatHistory();
+        updateEntity.setId(id);
+        updateEntity.setResponse(response);
+        updateEntity.setUpdateTime(LocalDateTime.now());
+        chatHistoryMapper.updateById(updateEntity);
+    }
+
+    @Override
+    public List<ChatHistory> listRecentHistories(Long userId, String sessionId, int limit) {
+        LambdaQueryWrapper<ChatHistory> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.eq(ChatHistory::getUserId, userId)
+                .eq(ChatHistory::getSessionId, sessionId)
+                .ne(ChatHistory::getResponse, "PENDING") // 排除占位记录
+                .orderByDesc(ChatHistory::getCreateTime)
+                .last("LIMIT " + limit);
+        return chatHistoryMapper.selectList(queryWrapper);
     }
 }

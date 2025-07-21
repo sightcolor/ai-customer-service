@@ -3,6 +3,7 @@ package studio.jiangnan.history.service;
 
 
 import studio.jiangnan.common.core.PageVO;
+import studio.jiangnan.history.domain.ChatHistory;
 import studio.jiangnan.history.vo.HistoryMessageVO;
 import studio.jiangnan.history.vo.HistorySessionVO;
 
@@ -47,4 +48,10 @@ public interface IHistoryService {
      * @param sessionId 要删除的会话ID
      */
     void deleteSession(Long userId, String sessionId);
+
+    List<ChatHistory> listRecentHistories(Long userId, String sessionId, int limit);
+
+    Long createHistory(ChatHistory chatHistory);
+
+    void updateHistoryResponse(Long id, String response);
 }

@@ -1,0 +1,30 @@
+server:
+  port: 8084 # 问答服务端口
+
+# Redis 配置 (用于会话历史和LFU缓存)
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/ai_customer_service_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: zhangzhe
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  redis:
+    host: 127.0.0.1
+    port: 6379
+    database: 0
+
+# 大模型配置 (Ollama, Gemini等)
+ollama:
+  api:
+    url: http://localhost:11434
+gemini:
+  api:
+    base-url: https://generativelanguage.googleapis.com
+    key: "AIzaSyAhvdgTi6_JWXD6livVbbOaYwTkNFxhvSg"
+    model: "gemini-1.5-flash-latest"
+llm:
+  model: qwen:1.8b-chat
+  max-history-messages: 5
+  cache:
+    lfu:
+      max-size: 10000
