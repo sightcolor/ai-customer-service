@@ -1,0 +1,4 @@
+# spring.factories
+
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+studio.jiangnan.common.config.CommonAutoConfiguration

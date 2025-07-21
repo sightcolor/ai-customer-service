@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>studio.jiangnan</groupId>
+        <artifactId>ai-customer-service</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>cs-account-api</artifactId>
+    <description>API and data models for Account Service</description>
+
+    <dependencies>
+        <!-- Dependency for cs-common for base classes and utils -->
+        <dependency>
+            <groupId>studio.jiangnan</groupId>
+            <artifactId>cs-common</artifactId>
+        </dependency>
+
+        <!-- OpenFeign for creating Feign Clients -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-openfeign</artifactId>
+        </dependency>
+
+        <!-- MyBatis-Plus for Mapper interfaces and annotations -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-boot-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+        </dependency>
+    </dependencies>
+</project>
