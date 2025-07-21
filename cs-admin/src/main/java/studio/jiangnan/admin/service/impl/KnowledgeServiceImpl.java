@@ -3,34 +3,36 @@ package studio.jiangnan.admin.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 import studio.jiangnan.admin.domain.KnowledgeBase;
-import studio.jiangnan.admin.domain.KnowledgeEntry;
+import studio.jiangnan.common.domain.KnowledgeEntry;
 import studio.jiangnan.admin.dto.KnowledgeCreateDTO;
+import studio.jiangnan.admin.dto.KnowledgeFileMessage;
 import studio.jiangnan.admin.dto.KnowledgeUpdateDTO;
 import studio.jiangnan.admin.mapper.KnowledgeMapper;
 import studio.jiangnan.admin.service.IKnowledgeService;
 import studio.jiangnan.common.core.PageVO;
 import studio.jiangnan.common.exception.ServiceException;
 import studio.jiangnan.common.utils.HashUtils;
+import studio.jiangnan.admin.config.RabbitMQConfig;
 
 
 
 import javax.annotation.PostConstruct;
-import java.io.InputStream;
+import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -40,6 +42,9 @@ public class KnowledgeServiceImpl implements IKnowledgeService {
 
     private final KnowledgeMapper knowledgeMapper;
     private final ObjectMapper objectMapper;
+
+    // 注入RabbitTemplate，这是Spring提供的发送MQ消息的工具
+    private final RabbitTemplate rabbitTemplate;
 
     // 内存缓存，用于高性能检索
     private List<KnowledgeEntry> knowledgeCache;
@@ -76,56 +81,88 @@ public class KnowledgeServiceImpl implements IKnowledgeService {
         this.loadKnowledgeFromDb();
     }
 
+//    @Override
+//    @Transactional // 保证整个文件处理及后续操作的原子性
+//    public String processKnowledgeFile(MultipartFile file) {
+//        AtomicInteger addedCount = new AtomicInteger(0);
+//        AtomicInteger skippedCount = new AtomicInteger(0);
+//
+//        // 1. 解析文件并去重入库
+//        try (InputStream inputStream = file.getInputStream()) {
+//            List<KnowledgeEntry> entriesFromFile = objectMapper.readValue(inputStream, new TypeReference<List<KnowledgeEntry>>() {});
+//
+//            for (KnowledgeEntry entry : entriesFromFile) {
+//                if (!StringUtils.hasText(entry.getQuestion()) || !StringUtils.hasText(entry.getAnswer())) {
+//                    skippedCount.incrementAndGet();
+//                    log.warn("跳过一条无效记录：问题或答案为空。");
+//                    continue;
+//                }
+//
+//                String hash = HashUtils.sha256(entry.getQuestion() + entry.getAnswer());
+//
+//                if (knowledgeMapper.countByDocumentHash(hash) > 0) {
+//                    skippedCount.incrementAndGet();
+//                } else {
+//                    KnowledgeBase dbEntry = new KnowledgeBase();
+//                    dbEntry.setQuestion(entry.getQuestion());
+//                    dbEntry.setAnswer(entry.getAnswer());
+//                    dbEntry.setKeywords(entry.getKeywords());
+//                    dbEntry.setDocumentHash(hash);
+//                    dbEntry.setCreateTime(LocalDateTime.now());
+//                    dbEntry.setUpdateTime(LocalDateTime.now());
+//
+//                    knowledgeMapper.insert(dbEntry);
+//                    addedCount.incrementAndGet();
+//                }
+//            }
+//        } catch (Exception e) {
+//            log.error("处理上传的知识库文件时发生严重错误！", e);
+//            throw new RuntimeException("处理知识库文件失败，操作已回滚。", e);
+//        }
+//
+//        // 2. 如果有新数据加入，则触发缓存热更新
+//        if (addedCount.get() > 0) {
+//            log.info("{}条新知识已入库，开始重载内存缓存...", addedCount.get());
+//            this.reloadKnowledgeBase();
+//        } else {
+//            log.info("没有新知识入库，无需重载缓存。");
+//        }
+//
+//        String resultMessage = String.format("处理完成，新增 %d 条知识，忽略 %d 条无效或重复的知识。", addedCount.get(), skippedCount.get());
+//        log.info(resultMessage);
+//        return resultMessage;
+//    }
+
     @Override
-    @Transactional // 保证整个文件处理及后续操作的原子性
+    // [修改] 这个方法现在变得非常轻量，只负责发消息
     public String processKnowledgeFile(MultipartFile file) {
-        AtomicInteger addedCount = new AtomicInteger(0);
-        AtomicInteger skippedCount = new AtomicInteger(0);
+        String taskId = UUID.randomUUID().toString();
+        log.info("接收到知识库文件上传，生成任务ID: {}", taskId);
 
-        // 1. 解析文件并去重入库
-        try (InputStream inputStream = file.getInputStream()) {
-            List<KnowledgeEntry> entriesFromFile = objectMapper.readValue(inputStream, new TypeReference<List<KnowledgeEntry>>() {});
+        try {
+            // 1. 创建消息对象
+            KnowledgeFileMessage message = new KnowledgeFileMessage(
+                    file.getBytes(),
+                    file.getOriginalFilename(),
+                    taskId
+            );
 
-            for (KnowledgeEntry entry : entriesFromFile) {
-                if (!StringUtils.hasText(entry.getQuestion()) || !StringUtils.hasText(entry.getAnswer())) {
-                    skippedCount.incrementAndGet();
-                    log.warn("跳过一条无效记录：问题或答案为空。");
-                    continue;
-                }
+            // 2. 发送消息到RabbitMQ
+            //    参数：交换机名, 路由键, 消息对象
+            rabbitTemplate.convertAndSend(
+                    RabbitMQConfig.KNOWLEDGE_EXCHANGE,
+                    RabbitMQConfig.KNOWLEDGE_ROUTING_KEY,
+                    message
+            );
 
-                String hash = HashUtils.sha256(entry.getQuestion() + entry.getAnswer());
+            log.info("任务 {} 已成功发送到消息队列。", taskId);
 
-                if (knowledgeMapper.countByDocumentHash(hash) > 0) {
-                    skippedCount.incrementAndGet();
-                } else {
-                    KnowledgeBase dbEntry = new KnowledgeBase();
-                    dbEntry.setQuestion(entry.getQuestion());
-                    dbEntry.setAnswer(entry.getAnswer());
-                    dbEntry.setKeywords(entry.getKeywords());
-                    dbEntry.setDocumentHash(hash);
-                    dbEntry.setCreateTime(LocalDateTime.now());
-                    dbEntry.setUpdateTime(LocalDateTime.now());
-
-                    knowledgeMapper.insert(dbEntry);
-                    addedCount.incrementAndGet();
-                }
-            }
-        } catch (Exception e) {
-            log.error("处理上传的知识库文件时发生严重错误！", e);
-            throw new RuntimeException("处理知识库文件失败，操作已回滚。", e);
+            // 3. 立即返回任务ID
+            return taskId;
+        } catch (IOException e) {
+            log.error("读取上传文件内容失败！", e);
+            throw new ServiceException("文件读取失败", 500);
         }
-
-        // 2. 如果有新数据加入，则触发缓存热更新
-        if (addedCount.get() > 0) {
-            log.info("{}条新知识已入库，开始重载内存缓存...", addedCount.get());
-            this.reloadKnowledgeBase();
-        } else {
-            log.info("没有新知识入库，无需重载缓存。");
-        }
-
-        String resultMessage = String.format("处理完成，新增 %d 条知识，忽略 %d 条无效或重复的知识。", addedCount.get(), skippedCount.get());
-        log.info(resultMessage);
-        return resultMessage;
     }
 
     /**

@@ -23,10 +23,11 @@ public interface IKnowledgeService {
     /**
      * 根据用户问题，在内存缓存中进行快速检索。
      *
-     * @param userQuestion 用户的原始提问
+     * @param question 用户的原始提问
      * @return 如果命中，则返回相关知识上下文；否则返回空Optional。
      */
-    Optional<String> search(String userQuestion);
+    Optional<String> search(String question);
+
 
     /**
      * 触发知识库的热加载或重新加载。
@@ -73,4 +74,5 @@ public interface IKnowledgeService {
      * @param id 需要删除的知识条目的ID
      */
     void deleteKnowledge(Long id);
+
 }

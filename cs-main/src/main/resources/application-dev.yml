@@ -9,6 +9,16 @@ spring:
       connection-timeout: 30000
       idle-timeout: 600000
 
+  redis:
+    host: 127.0.0.1
+    port: 6379
+    database: 0
+    lettuce:
+      pool:
+        max-active: 8
+        max-idle: 8
+        min-idle: 0
+
 jwt:
   expiration: 86400
   tokenHead: "Bearer "
@@ -26,3 +36,13 @@ ollama:
 llm:
   model: qwen:1.8b-chat
   max-history-messages: 5
+
+  cache:
+    lfu:
+      max-size: 10000
+
+gemini:
+  api:
+    base-url: https://generativelanguage.googleapis.com
+    key: "AIzaSyAhvdgTi6_JWXD6livVbbOaYwTkNFxhvSg"
+    model: "gemini-1.5-flash-latest"
