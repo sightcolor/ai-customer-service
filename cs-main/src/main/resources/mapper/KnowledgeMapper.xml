@@ -3,29 +3,58 @@
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 
-<!-- namespace指向Mapper接口的完整限定名 -->
 <mapper namespace="studio.jiangnan.admin.mapper.KnowledgeMapper">
 
+    <!--
+        查询1: 根据文档哈希值计算记录数
+        - id: 对应Mapper接口中的 countByDocumentHash 方法
+        - parameterType: 明确指定输入参数类型
+        - resultType: 返回值为整数
+    -->
     <select id="countByDocumentHash" parameterType="java.lang.String" resultType="int">
-        SELECT COUNT(*)
-        FROM knowledge_base
-        WHERE document_hash = #{hash}
-    </select>
-
-    <select id="selectKnowledgePage" resultType="studio.jiangnan.admin.domain.KnowledgeBase">
         SELECT
-        id, question, answer, keywords, create_time, update_time
+        COUNT(*)
         FROM
         knowledge_base
+        WHERE
+        document_hash = #{hash}
+    </select>
+
+    <!--
+        查询2: 分页并根据关键词进行模糊查询
+        - id: 对应Mapper接口中的 selectKnowledgePage 方法
+        - resultType: 指定了返回的Java对象类型，MyBatis会自动进行结果映射
+    -->
+    <select id="selectKnowledgePage" resultType="studio.jiangnan.admin.domain.KnowledgeBase">
+        SELECT
+        id,
+        question,
+        answer,
+        keywords,
+        document_hash AS documentHash,
+        create_time   AS createTime,
+        update_time   AS updateTime
+        FROM
+        knowledge_base
+        <!--
+            使用 <where> 标签实现动态SQL，它能智能处理 'WHERE' 和 'AND'/'OR' 关键字。
+        -->
         <where>
-            <!-- 如果 keyword 不为null且不为空字符串，则添加此查询条件 -->
-            <if test="keyword != null and keyword != ''">
-                (question LIKE CONCAT('%', #{keyword}, '%') OR keywords LIKE CONCAT('%', #{keyword}, '%'))
+            <!--
+                使用 <if> 标签进行条件判断。
+                test 条件检查 'keyword' 参数是否有效（不为null且去除前后空格后不为空）。
+                使用 'keyword.trim() != ""' 比 'keyword != ""' 更健壮，可以防止只输入空格的情况。
+            -->
+            <if test="keyword != null and keyword.trim() != ''">
+                (
+                question LIKE CONCAT('%', #{keyword}, '%')
+                OR answer LIKE CONCAT('%', #{keyword}, '%')  -- [增加] 在答案中也进行搜索
+                OR keywords LIKE CONCAT('%', #{keyword}, '%')
+                )
             </if>
         </where>
         ORDER BY
-        id DESC
+        update_time DESC
     </select>
-
 
 </mapper>
