@@ -3,7 +3,6 @@ package studio.jiangnan.admin.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,13 +28,11 @@ import studio.jiangnan.admin.config.RabbitMQConfig;
 
 import javax.annotation.PostConstruct;
 import java.io.IOException;
-import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -59,7 +56,7 @@ public class KnowledgeServiceImpl implements IKnowledgeService {
     }
 
     @Override
-    public Optional<String> search(String userQuestion, Long userId) {
+    public Optional<String> search(String userQuestion) {
         if (CollectionUtils.isEmpty(knowledgeCache) || !StringUtils.hasText(userQuestion)) {
             return Optional.empty();
         }

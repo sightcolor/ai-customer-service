@@ -24,10 +24,9 @@ public interface IKnowledgeService {
      * 根据用户问题，在内存缓存中进行快速检索。
      *
      * @param question 用户的原始提问
-     * @param userId 用户的原始提问
      * @return 如果命中，则返回相关知识上下文；否则返回空Optional。
      */
-    Optional<String> search(String question, Long userId);
+    Optional<String> search(String question);
 
 
     /**

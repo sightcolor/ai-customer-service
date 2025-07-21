@@ -1,7 +1,6 @@
 package studio.jiangnan.system.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.hash.Hashing;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
@@ -29,6 +29,7 @@ import javax.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,8 +40,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
- * 聊天核心业务实现 (V3 - 集成Redis缓存)
- * 编排整个问答流程，处理真正的异步流式数据推送。
+ * 聊天核心业务实现
+ * 集成应用层LFU缓存策略，并添加详细的调试日志来追踪缓存状态。
  */
 @Service
 @RequiredArgsConstructor
@@ -48,7 +49,6 @@ public class ChatServiceImpl implements IChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatServiceImpl.class);
 
-    // 依赖注入
     private final RedisTemplate<String, Object> redisTemplate;
     private final IKnowledgeService knowledgeService;
     private final OllamaClient ollamaClient;
@@ -60,19 +60,17 @@ public class ChatServiceImpl implements IChatService {
     private final ExecutorService llmExecutor = Executors.newCachedThreadPool(
             r -> new Thread(r, "llm-stream-pool-" + r.hashCode()));
 
-    // 配置项
     @Value("${llm.model}")
     private String llmModel;
     @Value("${llm.max-history-messages}")
     private int maxHistoryMessages;
+    @Value("${llm.cache.lfu.max-size:10000}")
+    private long lfuCacheMaxSize;
 
-    // 缓存相关常量
-    private static final String QA_CACHE_PREFIX = "qa:";
-    private static final long QA_CACHE_TTL = 1; // 问答缓存有效期1小时
-    private static final TimeUnit QA_CACHE_TTL_UNIT = TimeUnit.HOURS;
-
+    private static final String QA_CACHE_DATA_PREFIX = "qa:data:";
+    private static final String QA_FREQUENCY_ZSET_KEY = "qa:frequency_zset";
     private static final String SESSION_HISTORY_PREFIX = "session:history:";
-    private static final long SESSION_HISTORY_TTL = 30; // 会话历史有效期30分钟
+    private static final long SESSION_HISTORY_TTL = 30;
     private static final TimeUnit SESSION_HISTORY_TTL_UNIT = TimeUnit.MINUTES;
 
 
@@ -107,8 +105,9 @@ public class ChatServiceImpl implements IChatService {
             try {
                 processChatStream(chatRequestDTO, userId, emitter, finalSessionId, stopFlag);
             } catch (Exception e) {
+                log.error("!!! UNCAUGHT EXCEPTION in processChatStream for session {} !!!", finalSessionId, e);
+
                 if (!isEmitterCompleted(emitter)) {
-                    log.error("Error during chat stream processing for session {}", finalSessionId, e);
                     try {
                         String errorMessage = e instanceof ServiceException ? e.getMessage() : "处理请求时发生内部错误";
                         emitter.send(SseEmitter.event().name("error").data(objectMapper.writeValueAsString(new ChatResponseChunkVO("ERROR", errorMessage, finalSessionId, null))));
@@ -129,13 +128,27 @@ public class ChatServiceImpl implements IChatService {
     private void processChatStream(ChatRequestDTO chatRequestDTO, Long userId, SseEmitter emitter, String sessionId, AtomicBoolean stopFlag) {
         final String userQuestion = chatRequestDTO.getPrompt();
 
-        // 1. 检查问答缓存
-        String questionHash = Hashing.sha256().hashString(userQuestion, StandardCharsets.UTF_8).toString();
-        String cacheKey = QA_CACHE_PREFIX + questionHash;
-        String cachedAnswer = (String) redisTemplate.opsForValue().get(cacheKey);
+        // ============================ 调试日志 START ============================
+        log.info(""); // 打印一个空行，方便区分每次请求的日志
+        log.info(">>>>>>>>>>>>>>>>>> [DEBUG-CHECK-START] <<<<<<<<<<<<<<<<<<");
+        log.info("[DEBUG-CHECK-1] Starting processing for question: '{}', Length: {}", userQuestion, userQuestion.length());
+        String debugHash = Hashing.sha256().hashString(userQuestion, StandardCharsets.UTF_8).toString();
+        String debugKey = QA_CACHE_DATA_PREFIX + debugHash;
+        log.info("[DEBUG-CHECK-1.5] Calculated hash: {}, Full cache key: {}", debugHash, debugKey);
+
+        try {
+            Object valueBefore = redisTemplate.opsForValue().get(debugKey);
+            log.info("[DEBUG-CHECK-2] Before processing, cache value for this key is: {}", valueBefore);
+        } catch (Exception e) {
+            log.error("[DEBUG-CHECK-ERROR] Error checking cache manually before processing", e);
+        }
+        // ============================ 调试日志 END ============================
+
+        String questionHash = debugHash;
+        String cachedAnswer = checkAndIncrementLfuCache(questionHash);
 
         if (cachedAnswer != null) {
-            log.info("Session {}: 命中问答缓存！直接从Redis返回。", sessionId);
+            log.info("Session {}: 命中LFU问答缓存！直接从Redis返回。", sessionId);
             try {
                 ChatResponseChunkVO chunk = new ChatResponseChunkVO("CHUNK", cachedAnswer, sessionId, null);
                 emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(chunk)));
@@ -145,12 +158,13 @@ public class ChatServiceImpl implements IChatService {
                 log.error("发送缓存答案时出错: {}", e.getMessage());
             } finally {
                 emitter.complete();
+                log.info(">>>>>>>>>>>>>>>>>> [DEBUG-CHECK-END] (Cache Hit) <<<<<<<<<<<<<<<<<<");
+                log.info("");
             }
-            return; // 命中缓存，提前结束
+            return;
         }
 
-        // --- 缓存未命中，开始完整流程 ---
-
+        log.info("Cache miss. Starting full chat process for session {}", sessionId);
         ChatHistory placeholderHistory = new ChatHistory();
         placeholderHistory.setUserId(userId);
         placeholderHistory.setSessionId(sessionId);
@@ -163,9 +177,8 @@ public class ChatServiceImpl implements IChatService {
 
         StringBuilder fullResponse = new StringBuilder();
 
-        // 2. 从Redis读取会话历史
-        String sessionKey = SESSION_HISTORY_PREFIX + sessionId;
         try {
+            String sessionKey = SESSION_HISTORY_PREFIX + sessionId;
             List<Object> historyObjects = redisTemplate.opsForList().range(sessionKey, 0, maxHistoryMessages - 1);
             List<ChatHistory> histories;
 
@@ -185,9 +198,9 @@ public class ChatServiceImpl implements IChatService {
                         .last("LIMIT " + maxHistoryMessages));
             }
 
-            // 3. 构建Prompt (RAG流程)
             final List<OllamaChatRequest.Message> messages;
             Optional<String> knowledgeContextOpt = knowledgeService.search(userQuestion);
+
             if (knowledgeContextOpt.isPresent()) {
                 log.info("Session {}: 知识库命中！将使用增强型Prompt。", sessionId);
                 messages = promptEngine.buildChatMessagesWithKnowledge(histories, knowledgeContextOpt.get(), userQuestion);
@@ -196,16 +209,6 @@ public class ChatServiceImpl implements IChatService {
                 messages = promptEngine.buildChatMessages(histories, userQuestion);
             }
 
-//            // 打印message列表
-//            try {
-//                log.info("Session {}: 即将发送给LLM的完整消息列表:\n{}",
-//                        sessionId,
-//                        objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(messages));
-//            } catch (JsonProcessingException e) {
-//                log.warn("无法序列化messages列表进行日志打印", e);
-//            }
-
-            // 4. 调用LLM
             OllamaChatRequest ollamaRequest = OllamaChatRequest.builder()
                     .model(llmModel)
                     .messages(messages)
@@ -242,7 +245,6 @@ public class ChatServiceImpl implements IChatService {
                 ChatResponseChunkVO doneChunk = new ChatResponseChunkVO("DONE", null, sessionId, historyId);
                 emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(doneChunk)));
             }
-
         } catch (Exception e) {
             throw new RuntimeException(e);
         } finally {
@@ -253,26 +255,102 @@ public class ChatServiceImpl implements IChatService {
 
             if (fullResponse.length() > 0) {
                 String finalAnswer = fullResponse.toString();
-
-                // 5. 异步更新数据库
                 updateChatHistoryAsync(historyId, finalAnswer);
+                addAnswerToLfuCache(questionHash, finalAnswer);
+                log.info("Session {}: 已将问答结果存入LFU缓存, Hash: {}", sessionId, questionHash);
 
-                // 6. 将问答结果存入Redis缓存
-                redisTemplate.opsForValue().set(cacheKey, finalAnswer, QA_CACHE_TTL, QA_CACHE_TTL_UNIT);
-                log.info("Session {}: 已将问答结果存入Redis缓存，Key: {}", sessionId, cacheKey);
+                // ============================ 调试日志 START ============================
+                try {
+                    Object valueAfter = redisTemplate.opsForValue().get(debugKey);
+                    log.info("[DEBUG-CHECK-3] After addAnswerToLfuCache, re-checking the value. Cache is now: {}", valueAfter != null ? "FOUND" : "!!! NOT FOUND !!!");
+                } catch (Exception e) {
+                    log.error("[DEBUG-CHECK-ERROR] Error checking cache after write", e);
+                }
+                // ============================ 调试日志 END ============================
 
-                // 7. 将新对话存入Redis会话历史
                 ChatHistory currentTurn = new ChatHistory();
                 currentTurn.setPrompt(userQuestion);
                 currentTurn.setResponse(finalAnswer);
-
+                String sessionKey = SESSION_HISTORY_PREFIX + sessionId;
                 redisTemplate.opsForList().leftPush(sessionKey, currentTurn);
                 redisTemplate.expire(sessionKey, SESSION_HISTORY_TTL, SESSION_HISTORY_TTL_UNIT);
                 log.info("Session {}: 已将会话历史存入Redis，Key: {}", sessionId, sessionKey);
-
             } else {
                 updateChatHistoryAsync(historyId, "CANCELED OR NO RESPONSE");
             }
+            log.info(">>>>>>>>>>>>>>>>>> [DEBUG-CHECK-END] (Cache Miss) <<<<<<<<<<<<<<<<<<");
+            log.info("");
+        }
+    }
+
+    private String checkAndIncrementLfuCache(String questionHash) {
+        String dataKey = QA_CACHE_DATA_PREFIX + questionHash;
+        Object rawValue = redisTemplate.opsForValue().get(dataKey);
+
+        if (rawValue == null) {
+            return null;
+        }
+
+        String answer;
+        // 因为使用Jackson序列化，String会被存为带引号的JSON字符串，比如 "some answer"
+        // 需要正确地把它转换回来
+        if (rawValue instanceof String) {
+            answer = (String) rawValue;
+        } else {
+            // 如果不是String，尝试用ObjectMapper转换，这可能更通用
+            answer = objectMapper.convertValue(rawValue, String.class);
+        }
+
+        llmExecutor.execute(() -> {
+            try {
+                redisTemplate.opsForZSet().incrementScore(QA_FREQUENCY_ZSET_KEY, questionHash, 1.0);
+                log.debug("LFU-Cache-Hit: Incremented score for hash: {}", questionHash);
+            } catch (Exception e) {
+                log.error("Failed to increment LFU score for hash: {}", questionHash, e);
+            }
+        });
+
+        return answer;
+    }
+
+    // 在 ChatServiceImpl.java 中
+    private void addAnswerToLfuCache(String questionHash, String answer) {
+        // 这个脚本将淘汰逻辑和写入逻辑结合，并采用最安全的方式处理参数。
+        String luaScript =
+                "-- KEYS[1]: 频率ZSET的key, KEYS[2]: 数据String的key\n" +
+                        "-- ARGV[1]: 答案, ARGV[2]: 频率ZSET的member(hash), ARGV[3]: 缓存最大容量(字符串)\n" +
+
+                        "local maxSize = tonumber(ARGV[3])\n" +
+                        "local currentSize = redis.call('ZCARD', KEYS[1])\n" +
+
+                        // 淘汰逻辑
+                        "if currentSize >= maxSize then\n" +
+                        "    local victims = redis.call('ZRANGE', KEYS[1], 0, 0)\n" +
+                        "    if victims and #victims > 0 then\n" +
+                        "        local victimHash = victims[1]\n" +
+                        "        redis.call('ZREM', KEYS[1], victimHash)\n" +
+                        "        redis.call('DEL', 'qa:data:' .. victimHash)\n" + // 注意：这里硬编码了前缀
+                        "    end\n" +
+                        "end\n" +
+
+                        // 写入逻辑
+                        "redis.call('SET', KEYS[2], ARGV[1])\n" +
+                        "redis.call('ZADD', KEYS[1], 1, ARGV[2])\n" +
+                        "return 1";
+
+        try {
+            String dataKey = QA_CACHE_DATA_PREFIX + questionHash;
+
+            // 我们在Java端把maxSize转成字符串，确保传递给Lua的是纯数字字符串
+            String maxsizeStr = String.valueOf(lfuCacheMaxSize);
+
+            redisTemplate.execute(
+                    new DefaultRedisScript<>(luaScript, Long.class),
+                    Arrays.asList(QA_FREQUENCY_ZSET_KEY, dataKey), // KEYS: 1. ZSET名, 2. 完整的数据key
+                    answer, questionHash, maxsizeStr               // ARGV: 1. 答案, 2. hash, 3. maxsize字符串
+            );
+        } catch (Exception e) {
+            log.error("Failed to add answer to LFU cache with PROD Lua script. Hash: {}", questionHash, e);
         }
     }
 
@@ -296,7 +374,7 @@ public class ChatServiceImpl implements IChatService {
         log.info("Stop signal sent to session: {}. Emitter completed.", sessionId);
     }
 
-    @Async("taskExecutor") // 确保您有一个名为"taskExecutor"的线程池Bean
+    @Async("taskExecutor")
     public void updateChatHistoryAsync(Long historyId, String fullResponse) {
         try {
             log.info("Attempting to update history ID {} with response.", historyId);

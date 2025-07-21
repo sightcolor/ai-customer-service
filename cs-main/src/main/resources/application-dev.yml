@@ -8,16 +8,16 @@ spring:
       maximum-pool-size: 5
       connection-timeout: 30000
       idle-timeout: 600000
-    redis:
-      host: 127.0.0.1
-      port: 6379
-      password:
-      database: 0
-      lettuce:
-        pool:
-          max-active: 8
-          max-idle: 8
-          min-idle: 0
+
+  redis:
+    host: 127.0.0.1
+    port: 6379
+    database: 0
+    lettuce:
+      pool:
+        max-active: 8
+        max-idle: 8
+        min-idle: 0
 
 jwt:
   expiration: 86400
@@ -36,3 +36,7 @@ ollama:
 llm:
   model: qwen:1.8b-chat
   max-history-messages: 5
+
+  cache:
+    lfu:
+      max-size: 10000
