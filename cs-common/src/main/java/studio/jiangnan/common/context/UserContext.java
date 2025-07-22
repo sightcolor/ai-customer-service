@@ -28,6 +28,6 @@ public class UserContext {
         return null;
     }
 
-    // 移除 getCurrentUserId() 和 getCurrentUsername() 方法，因为它们直接依赖User实体
+    // getCurrentUserId() 和 getCurrentUsername() 方法，因为它们直接依赖User实体
     // 这些方法现在应该在Service层实现，那里User实体是可见的
 }

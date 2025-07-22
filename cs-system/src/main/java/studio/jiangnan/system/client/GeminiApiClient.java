@@ -1,11 +1,8 @@
-// 文件路径: src/main/java/studio/jiangnan/system/client/GeminiApiClient.java
 package studio.jiangnan.system.client;
 
+import feign.Response;
 import org.springframework.cloud.openfeign.FeignClient;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.*;
 import studio.jiangnan.system.client.gemini.GeminiRequest;
 import studio.jiangnan.system.client.gemini.GeminiResponse;
 
@@ -29,4 +26,15 @@ public interface GeminiApiClient {
             @RequestBody GeminiRequest request,
             @RequestHeader("x-goog-api-key") String apiKey
     );
+
+    /**
+     * 用于流式生成内容的方法
+     * 注意：
+     * 1. 端点是 ":streamGenerateContent"
+     * 2. 返回类型是 feign.Response，获取原始响应流的关键
+     */
+    @PostMapping("/v1beta/models/{model}:streamGenerateContent")
+    Response streamGenerateContent(@PathVariable("model") String model,
+                                   @RequestBody GeminiRequest request,
+                                   @RequestParam("key") String apiKey);
 }

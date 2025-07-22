@@ -29,7 +29,7 @@ public class PromptEngine {
      */
     public List<OllamaChatRequest.Message> buildChatMessagesWithKnowledge(List<ChatHistory> histories, String knowledgeContext, String currentPrompt) {
         // 对于RAG任务，有时为了让模型更专注于当前知识，可以考虑暂时忽略历史对话。
-        // 如果希望保留历史对话，可以取消下面这行代码的注释。
+        // 若要保留历史对话，可以取消下面这行代码的注释。
         // List<OllamaChatRequest.Message> messages = buildChatMessages(histories, ""); // 先构建历史
 
         List<OllamaChatRequest.Message> messages = new ArrayList<>();

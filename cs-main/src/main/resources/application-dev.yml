@@ -45,4 +45,4 @@ gemini:
   api:
     base-url: https://generativelanguage.googleapis.com
     key: "AIzaSyAhvdgTi6_JWXD6livVbbOaYwTkNFxhvSg"
-    model: "gemini-1.5-flash-latest"
+    model: "gemini-1.5-flash"

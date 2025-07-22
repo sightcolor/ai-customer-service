@@ -37,7 +37,7 @@ public class KnowledgeFileConsumer {
         AtomicInteger skippedCount = new AtomicInteger(0);
 
         try {
-            // [修正] 现在这里的 TypeReference 和 KnowledgeEntry 都能被正确识别了
+            // 现在这里的 TypeReference 和 KnowledgeEntry 都能被正确识别了
             List<KnowledgeEntry> entries = objectMapper.readValue(message.getFileContent(), new TypeReference<List<KnowledgeEntry>>() {});
 
             for (KnowledgeEntry entry : entries) {

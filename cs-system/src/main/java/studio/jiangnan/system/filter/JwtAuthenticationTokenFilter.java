@@ -33,7 +33,7 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter {
     // --- 常量定义 ---
     private static final String TOKEN_HEADER = "Authorization";
     private static final String TOKEN_PREFIX = "Bearer ";
-    // [新增] 定义流式接口的路径前缀和URL参数名
+    // 定义流式接口的路径前缀和URL参数名
     private static final String STREAM_PATH_PREFIX = "/api/chat/stream/";
     private static final String TOKEN_QUERY_PARAM = "token";
 
@@ -51,7 +51,7 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter {
         if (StringUtils.hasText(authHeader) && authHeader.startsWith(TOKEN_PREFIX)) {
             token = authHeader.substring(TOKEN_PREFIX.length());
         }
-        // [修改] 如果 Header 中没有，并且是流式接口的请求，则尝试从 URL Query Parameter 获取
+        // 如果 Header 中没有，并且是流式接口的请求，则尝试从 URL Query Parameter 获取
         else if (request.getRequestURI().startsWith(STREAM_PATH_PREFIX)) {
             token = request.getParameter(TOKEN_QUERY_PARAM);
         }
